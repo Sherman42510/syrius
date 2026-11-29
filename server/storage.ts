@@ -1,3 +1,8 @@
+import {
+  DEFAULT_ORB_THEME,
+  isOrbThemeSettings,
+  type OrbThemeSettings,
+} from '../shared/orb-themes.js';
 import { voiceUsageMigration } from './voice-usage.js';
 import { satelliteGesturesMigration } from './satellite-gestures.js';
 import { googlePhotosMigration } from './google-photos.js';
@@ -466,6 +471,14 @@ ${googlePhotosMigration}`,
     enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1))
   ) STRICT;
   INSERT OR IGNORE INTO home_assistant_climate (id) VALUES (1);`,
+  // Personnalisation graphique de l'orbe.
+  `CREATE TABLE IF NOT EXISTS orb_theme_preferences (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    settings TEXT NOT NULL DEFAULT '{}'
+      CHECK (json_valid(settings))
+  ) STRICT;
+  INSERT OR IGNORE INTO orb_theme_preferences (id) VALUES (1);`,
+
 ];
 
 /** The server owns this connection. Backups include WAL changes via SQLite itself. */
@@ -737,6 +750,33 @@ export class SessionPreferences {
   setSpeechVoice(voice: LiveVoice): void {
     this.db.prepare('UPDATE voice_preferences SET voice = ? WHERE id = 1').run(voice);
   }
+
+  getOrbTheme(): OrbThemeSettings {
+    const row = this.db
+      .prepare('SELECT settings FROM orb_theme_preferences WHERE id = 1')
+      .get();
+
+    try {
+      const settings = JSON.parse(String(row?.settings ?? '{}'));
+
+      return isOrbThemeSettings(settings)
+        ? settings
+        : { ...DEFAULT_ORB_THEME };
+    } catch {
+      return { ...DEFAULT_ORB_THEME };
+    }
+  }
+
+  setOrbTheme(settings: OrbThemeSettings): void {
+    if (!isOrbThemeSettings(settings)) {
+      throw new Error('Invalid orb theme settings');
+    }
+
+    this.db
+      .prepare('UPDATE orb_theme_preferences SET settings = ? WHERE id = 1')
+      .run(JSON.stringify(settings));
+  }
+
   getOrbScale(): number {
     return Number(
       this.db.prepare('SELECT orb_scale FROM display_preferences WHERE id = 1').get()?.orb_scale ??

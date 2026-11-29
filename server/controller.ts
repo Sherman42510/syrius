@@ -1,3 +1,7 @@
+import {
+  DEFAULT_ORB_THEME,
+  type OrbThemeSettings,
+} from '../shared/orb-themes.js';
 import type { VoiceProvider } from '../shared/voice-provider.js';
 import { DEFAULT_CARD_SETTINGS, type CardSettings } from '../shared/cards.js';
 import { ORB_SCALE_DEFAULT } from '../shared/display.js';
@@ -61,6 +65,8 @@ export interface SessionPreferencesStore {
   setWakeWordEnabled?(enabled: boolean): void;
   getAdvancedAudioBuffer?(): boolean;
   setAdvancedAudioBuffer?(enabled: boolean): void;
+  getOrbTheme?(): OrbThemeSettings;
+  setOrbTheme?(settings: OrbThemeSettings): void;
   getOrbScale?(): number;
   setOrbScale?(scale: number): void;
   getVoiceProvider?(): VoiceProvider;
@@ -250,6 +256,7 @@ export class SessionController {
   private privacyMode = false;
   private wakeWordEnabled = false;
   private advancedAudioBuffer = false;
+  private orbTheme: OrbThemeSettings = { ...DEFAULT_ORB_THEME };
   private orbScale = ORB_SCALE_DEFAULT;
   private voiceProvider: VoiceProvider = 'openai';
   private screensaver: ScreensaverSettings = { ...DEFAULT_SCREENSAVER };
@@ -304,6 +311,9 @@ export class SessionController {
       this.session.mode === 4 || (preferences?.getWakeWordEnabled?.() ?? false);
     if (this.session.mode === 4) preferences?.setWakeWordEnabled?.(true);
     this.advancedAudioBuffer = preferences?.getAdvancedAudioBuffer?.() ?? false;
+    this.orbTheme = {
+      ...(preferences?.getOrbTheme?.() ?? DEFAULT_ORB_THEME),
+    };
     this.orbScale = preferences?.getOrbScale?.() ?? ORB_SCALE_DEFAULT;
     this.voiceProvider = preferences?.getVoiceProvider?.() ?? 'openai';
     this.screensaver = { ...(preferences?.getScreensaver?.() ?? DEFAULT_SCREENSAVER) };
@@ -452,6 +462,7 @@ export class SessionController {
       openaiBlocked: this.isOpenAIBlocked(),
       privacyMode: this.privacyMode,
       advancedAudioBuffer: this.advancedAudioBuffer,
+      orbTheme: { ...this.orbTheme },
       orbScale: this.orbScale,
       screensaver: {
         ...this.screensaver,
@@ -1054,6 +1065,12 @@ export class SessionController {
   }
   getDelegationModel(): string {
     return this.delegationModel;
+  }
+
+  setOrbTheme(settings: OrbThemeSettings): void {
+    this.preferences?.setOrbTheme?.(settings);
+    this.orbTheme = { ...settings };
+    this.publish();
   }
 
   setOrbScale(scale: number): void {

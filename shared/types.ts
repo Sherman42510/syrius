@@ -1,3 +1,4 @@
+import type { OrbThemeSettings } from './orb-themes.js';
 import type { VoiceProvider } from './voice-provider.js';
 import type { CameraMode } from './camera.js';
 import type { CardSettings } from './cards.js';
@@ -120,6 +121,7 @@ export interface MirrorState {
   privacyMode: boolean;
   advancedAudioBuffer: boolean;
   /** Taille de l’orbe sur le miroir, en pourcentage (100 : taille d’origine). Absent : 100. */
+  orbTheme?: OrbThemeSettings;
   orbScale?: number;
   /** Écran de veille (peintures et photos) ; absent des anciens serveurs : désactivé. */
   screensaver?: ScreensaverState;

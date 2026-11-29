@@ -1,3 +1,4 @@
+import { isOrbThemeSettings } from '../shared/orb-themes.js';
 import { validCustomProviderSettings, type MemoryFallback } from '../shared/custom-provider.js';
 import {
   CustomProviderRepository,
@@ -1856,6 +1857,20 @@ export async function createApp(
       return controller.snapshot();
     },
   );
+  app.patch(
+    '/api/admin/orb-theme',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      if (!isOrbThemeSettings(request.body))
+        return reply.code(400).send({
+          error: "Parametres de l'orbe invalides.",
+        });
+
+      controller.setOrbTheme(request.body);
+      return controller.snapshot();
+    },
+  );
+
   app.patch<{ Body: { scale?: unknown } }>(
     '/api/admin/orb-scale',
     { preHandler: requireAdmin },

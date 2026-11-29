@@ -1,3 +1,4 @@
+import type { OrbThemeSettings } from '../shared/orb-themes';
 import type { VoiceUsageView } from '../shared/voice-usage';
 import type { GooglePhotosSettings, GooglePhotosView } from '../shared/google-photos';
 import type { CustomProviderSettings, CustomProviderView } from '../shared/custom-provider';
@@ -300,6 +301,11 @@ export const api = {
     request<StateEvent>('/api/admin/voice', {
       method: 'PATCH',
       body: JSON.stringify({ voice }),
+    }),
+  orbTheme: (settings: OrbThemeSettings) =>
+    request<StateEvent>('/api/admin/orb-theme', {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
     }),
   orbScale: (scale: number) =>
     request<StateEvent>('/api/admin/orb-scale', {
