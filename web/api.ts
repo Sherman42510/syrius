@@ -1,3 +1,4 @@
+import type { OrbGlbInfo } from '../server/orb-glb';
 import type {
   OrbPackManifest,
   InstalledOrbPack,
@@ -307,6 +308,41 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ voice }),
     }),
+  inspectOrbGlb: (file: File) =>
+    request<OrbGlbInfo>(
+      '/api/admin/orb-packs/glb/inspect',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'model/gltf-binary',
+        },
+        body: file,
+        timeoutMs: 60000,
+      },
+    ),
+
+  importOrbGlb: (
+    file: File,
+    id: string,
+    name: string,
+  ) =>
+    request<{
+      pack: InstalledOrbPack;
+      info: OrbGlbInfo;
+    }>(
+      '/api/admin/orb-packs/glb/' +
+      encodeURIComponent(id) +
+      '?name=' + encodeURIComponent(name),
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'model/gltf-binary',
+        },
+        body: file,
+        timeoutMs: 60000,
+      },
+    ),
+
   orbPacks: () =>
     request<OrbPacksView>('/api/admin/orb-packs'),
 

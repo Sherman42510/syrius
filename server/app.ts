@@ -1,3 +1,10 @@
+import { OrbAssets } from './orb-assets.js';
+import {
+  inspectOrbGlb,
+  MAX_ORB_GLB_BYTES,
+} from './orb-glb.js';
+import { DEFAULT_ORB_THEME as ORB_IMPORT_DEFAULT } from '../shared/orb-themes.js';
+import { DEFAULT_ORB_PACK_EFFECTS } from '../shared/orb-packs.js';
 import { OrbPacksStore } from './orb-packs-store.js';
 import {
   isOrbPackManifest,
@@ -1864,6 +1871,134 @@ export async function createApp(
   );
   const orbPacks = new OrbPacksStore(db);
 
+  const orbAssets = new OrbAssets(
+    config.databasePath === ':memory:'
+      ? mkdtempSync(join(tmpdir(), 'cornelius-orbs-'))
+      : join(dirname(config.databasePath), 'orb-themes'),
+  );
+
+  app.addContentTypeParser(
+    'model/gltf-binary',
+    {
+      parseAs: 'buffer',
+      bodyLimit: MAX_ORB_GLB_BYTES,
+    },
+    (_request, body, done) => {
+      done(null, body);
+    },
+  );
+
+
+  app.post(
+    '/api/admin/orb-packs/glb/inspect',
+    {
+      preHandler: requireAdmin,
+      bodyLimit: MAX_ORB_GLB_BYTES,
+    },
+    async (request, reply) => {
+      if (!Buffer.isBuffer(request.body)) {
+        return reply.code(400).send({
+          error: 'Fichier GLB attendu.',
+        });
+      }
+
+      try {
+        return inspectOrbGlb(request.body);
+      } catch {
+        return reply.code(400).send({
+          error: 'Modele GLB invalide ou incompatible.',
+        });
+      }
+    },
+  );
+
+  app.post<{
+    Params: { id: string };
+    Querystring: { name?: string };
+  }>(
+    '/api/admin/orb-packs/glb/:id',
+    {
+      preHandler: requireAdmin,
+      bodyLimit: MAX_ORB_GLB_BYTES,
+    },
+    async (request, reply) => {
+      const id = request.params.id;
+      const name = request.query.name;
+
+      if (
+        !isOrbPackId(id) ||
+        id === 'original' ||
+        typeof name !== 'string' ||
+        !name.trim() ||
+        name.length > 80 ||
+        !Buffer.isBuffer(request.body)
+      ) {
+        return reply.code(400).send({
+          error: 'Parametres import invalides.',
+        });
+      }
+
+      const manifest = {
+        formatVersion: 1,
+        id,
+        name: name.trim(),
+        version: '1.0.0',
+        engine: 'model3d',
+        baseTheme: 'original',
+        modes: ['3d'],
+        model: 'model.glb',
+        defaults: {
+          ...ORB_IMPORT_DEFAULT,
+          theme: 'original',
+          renderMode: '3d',
+        },
+        effects: {
+          ...DEFAULT_ORB_PACK_EFFECTS,
+        },
+      };
+
+      if (!isOrbPackManifest(manifest)) {
+        return reply.code(400).send({
+          error: 'Manifeste invalide.',
+        });
+      }
+
+      if (
+        orbPacks.get(id) ||
+        orbAssets.hasModel(id)
+      ) {
+        return reply.code(409).send({
+          error: 'Un pack utilise deja cet identifiant.',
+        });
+      }
+
+      let info;
+
+      try {
+        info = orbAssets.saveModel(id, request.body);
+      } catch {
+        return reply.code(400).send({
+          error: 'Import du modele impossible.',
+        });
+      }
+
+      try {
+        const pack = orbPacks.install(manifest);
+
+        return reply.code(201).send({
+          pack,
+          info,
+        });
+      } catch {
+        orbAssets.remove(id);
+
+        return reply.code(500).send({
+          error: 'Enregistrement du pack impossible.',
+        });
+      }
+    },
+  );
+
   app.get(
     '/api/admin/orb-packs',
     { preHandler: requireAdmin },
@@ -1997,6 +2132,7 @@ export async function createApp(
     async (request, reply) => {
       try {
         orbPacks.remove(request.params.id);
+        orbAssets.remove(request.params.id);
 
         return {
           activeId: orbPacks.activeId(),

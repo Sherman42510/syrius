@@ -1,3 +1,4 @@
+import { OrbGlbImport } from './OrbGlbImport';
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -138,6 +139,8 @@ export function OrbPacks() {
 
       <CardContent className="space-y-4">
 
+        <OrbGlbImport onImported={refresh} />
+
         <input
           ref={inputRef}
           type="file"
@@ -157,8 +160,7 @@ export function OrbPacks() {
         </Button>
 
         <p className="text-xs text-muted-foreground">
-          Formats disponibles : manifeste JSON.
-          ZIP, GLB et textures prochainement.
+          Import de configurations JSON. Archives ZIP prochainement.
         </p>
 
         {!loaded && (
