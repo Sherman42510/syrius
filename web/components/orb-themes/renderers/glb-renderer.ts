@@ -1,3 +1,4 @@
+import { createNebulaEffects } from './nebula-effects';
 import {
   AmbientLight,
   AnimationMixer,
@@ -102,6 +103,7 @@ export function createGlbOrbRenderer(
 
   let model: Object3D | null = null;
   let mixer: AnimationMixer | null = null;
+  let nebula: ReturnType<typeof createNebulaEffects> = null;
 
   const abort = new AbortController();
 
@@ -178,6 +180,9 @@ export function createGlbOrbRenderer(
       );
 
       content.add(model);
+      const packId = new URL(url, window.location.href).pathname
+        .match(/\/api\/orb-packs\/([a-z0-9][a-z0-9-]{2,63})\/model\.glb$/)?.[1];
+      nebula = createNebulaEffects(model, packId ?? '');
 
       if (gltf.animations.length > 0) {
         mixer = new AnimationMixer(model);
@@ -266,6 +271,7 @@ export function createGlbOrbRenderer(
       backLight.intensity =
         brightness * 1.5;
 
+      nebula?.update(frame);
       if (mixer && !frame.reducedMotion) {
         mixer.update(
           Math.min(frame.delta, 0.1) * speed,
@@ -288,6 +294,8 @@ export function createGlbOrbRenderer(
         mixer = null;
       }
 
+      nebula?.dispose();
+      nebula = null;
       if (model) {
         disposeModel(model);
         model.removeFromParent();

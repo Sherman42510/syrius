@@ -1,3 +1,4 @@
+import { createOrbBloom } from './orb-bloom';
 import {
   createGlbOrbRenderer,
   type GlbOrbRenderer,
@@ -11,6 +12,7 @@ import type { OrbRenderer3D } from './orb-themes/renderers/types';
 
 import {
   DEFAULT_ORB_THEME,
+  resolveOrbGraphics,
   type OrbThemeSettings,
   type OrbThemeId,
 } from '../../shared/orb-themes';
@@ -163,6 +165,9 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = SRGBColorSpace;
   const scene = new Scene();
+
+  let bloom: ReturnType<typeof createOrbBloom> | null = null;
+  let bloomFailed = false;
   const camera = new OrthographicCamera(-256, 256, 256, -256, 0.1, 4000);
   camera.position.z = 1000;
   const uniforms = {
@@ -258,6 +263,9 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
   const presenceMotion = createPresenceMotion();
 
   return {
+    isModelReady() {
+      return glbRenderer?.ready === true && glbRenderer.group.visible;
+    },
     resize(width: number, height: number, ratio: number) {
       // Bound fill-rate on high-DPI and 4K mirrors instead of multiplying every pixel by four.
       renderer.setPixelRatio(Math.min(ratio, 2, Math.sqrt(2_400_000 / (width * height))));
@@ -270,6 +278,7 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
     },
     render(input: RenderInput, layout: SceneLayout) {
       const settings = input.orbTheme ?? DEFAULT_ORB_THEME;
+      const graphics = resolveOrbGraphics(settings);
 
       const pack = input.orbPack;
 
@@ -587,6 +596,47 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
       }
 
       renderer.render(scene, camera);
+
+      if (
+        glbRenderer?.ready &&
+        glbRenderer.group.visible &&
+        graphics.bloom > 0 &&
+        !bloomFailed
+      ) {
+        try {
+          bloom ??= createOrbBloom(renderer);
+
+          const strength =
+            (0.85 +
+              speechEnvelope * 0.65 +
+              a.listening * 0.20 +
+              a.thinking * 0.30) *
+            Math.max(0, Math.min(1.7, brightness)) *
+            graphics.bloom / 100;
+
+          bloom.render(
+            scene,
+            camera,
+            glbRenderer.group,
+            strength,
+            graphics.bloomSize,
+            layout.orb.size,
+            layout.width,
+          );
+        } catch (error) {
+          console.warn(
+            '[Orb Bloom] Rendu standard conserve',
+            error,
+          );
+
+          bloom?.dispose();
+          bloom = null;
+          bloomFailed = true;
+        }
+      } else if (bloom) {
+        bloom.dispose();
+        bloom = null;
+      }
     },
     dispose() {
       if (glbRenderer) {
@@ -608,6 +658,8 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
       cardGeometry.dispose();
       listeningMaterial.dispose();
       for (const mesh of cards) mesh.material.dispose();
+      bloom?.dispose();
+      bloom = null;
       renderer.dispose();
     },
   };

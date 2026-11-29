@@ -308,6 +308,41 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ voice }),
     }),
+  listOrbImportFiles: () =>
+    request<{files:{name:string;bytes:number}[]}>('/api/admin/orb-import/files'),
+  renameOrbPack: (id:string,name:string) =>
+    request<OrbPacksView>('/api/admin/orb-packs/'+encodeURIComponent(id)+'/name', {
+      method:'PATCH',body:JSON.stringify({name}),
+    }),
+  inspectOrbZip: (file: File) =>
+    request<{manifest: OrbPackManifest; info: OrbGlbInfo | {bytes:number;width:number;height:number}}>('/api/admin/orb-packs/zip/inspect', {
+      method: 'POST', headers: {'Content-Type':'application/zip'}, body:file, timeoutMs:60000,
+    }),
+  importOrbZip: (file: File, id: string, name: string) =>
+    request<{pack: InstalledOrbPack; info: OrbGlbInfo | {bytes:number;width:number;height:number}}>(
+      '/api/admin/orb-packs/zip?id='+encodeURIComponent(id)+'&name='+encodeURIComponent(name), {
+        method:'POST', headers:{'Content-Type':'application/zip'}, body:file, timeoutMs:60000,
+      }),
+  applyOrbPackGraphics: (id:string) =>
+    request<StateEvent>('/api/admin/orb-packs/'+encodeURIComponent(id)+'/apply-graphics', {method:'POST'}),
+
+  orbFallback: (id:string) => request<{available:boolean}>('/api/admin/orb-packs/'+encodeURIComponent(id)+'/fallback'),
+  setOrbFallback: (id:string,source:string) => request<{available:boolean}>('/api/admin/orb-packs/'+encodeURIComponent(id)+'/fallback?source='+encodeURIComponent(source),{method:'POST',body:JSON.stringify({})}),
+  removeOrbFallback: (id:string) => request<{available:boolean}>('/api/admin/orb-packs/'+encodeURIComponent(id)+'/fallback',{method:'DELETE'}),
+  orbModelBackup: (id:string) =>
+    request<{available:boolean}>('/api/admin/orb-packs/'+encodeURIComponent(id)+'/model-backup'),
+  replaceOrbModel: (id:string,file:File) =>
+    request<{info:OrbGlbInfo}>('/api/admin/orb-packs/'+encodeURIComponent(id)+'/replace-model', {
+      method:'POST',headers:{'Content-Type':'model/gltf-binary'},body:file,timeoutMs:60000,
+    }),
+  restoreOrbModel: (id:string) =>
+    request<{info:OrbGlbInfo}>('/api/admin/orb-packs/'+encodeURIComponent(id)+'/restore-model', {
+      method:'POST',body:JSON.stringify({}),
+    }),
+  importOrbImage: (file:Blob,id:string,name:string) => request<unknown>('/api/admin/orb-packs/image/'+encodeURIComponent(id)+'?name='+encodeURIComponent(name),{
+    method:'POST',headers:{'Content-Type':'application/vnd.cornelius.orb-png'},body:file,timeoutMs:60000,
+  }),
+
   inspectOrbGlb: (file: File) =>
     request<OrbGlbInfo>(
       '/api/admin/orb-packs/glb/inspect',

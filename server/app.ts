@@ -1,3 +1,13 @@
+import { inspectOrbImage, MAX_ORB_IMAGE_BYTES } from './orb-image.js';
+import {
+  constants as orbFileFlags, openSync as openOrbFile,
+  closeSync as closeOrbFile, readSync as readOrbFile,
+  fstatSync as statOrbFile, lstatSync as statOrbPath,
+  readdirSync as listOrbDirectory,
+} from 'node:fs';
+import { dirname as orbParentDir, join as joinOrbPath } from 'node:path';
+import { MAX_ORB_ARCHIVE_BYTES } from './orb-zip';
+import { archiveGraphics, decodeOrbArchive, encodeOrbArchive } from './orb-archive';
 import { OrbAssets } from './orb-assets.js';
 import {
   inspectOrbGlb,
@@ -1889,6 +1899,263 @@ export async function createApp(
   );
 
 
+  app.addContentTypeParser('application/zip', {
+    parseAs: 'buffer', bodyLimit: MAX_ORB_ARCHIVE_BYTES,
+  }, (_request, body, done) => done(null, body));
+
+  app.post('/api/admin/orb-packs/zip/inspect', {
+    preHandler: requireAdmin, bodyLimit: MAX_ORB_ARCHIVE_BYTES,
+  }, async (request, reply) => {
+    if (!Buffer.isBuffer(request.body)) return reply.code(400).send({error:'Archive ZIP attendue.'});
+    try {
+      const archive = decodeOrbArchive(request.body);
+      const info = archive.manifest.engine==='texture'?inspectOrbImage(archive.model):inspectOrbGlb(archive.model);
+      return {manifest:archive.manifest, info};
+    } catch (error) {
+      return reply.code(400).send({error: error instanceof Error ? error.message : 'Archive invalide.'});
+    }
+  });
+
+  app.post<{Querystring:{id?:string;name?:string}}>('/api/admin/orb-packs/zip', {
+    preHandler: requireAdmin, bodyLimit: MAX_ORB_ARCHIVE_BYTES,
+  }, async (request, reply) => {
+    if (!Buffer.isBuffer(request.body)) return reply.code(400).send({error:'Archive ZIP attendue.'});
+    let archive: ReturnType<typeof decodeOrbArchive>;
+    try {
+      archive = decodeOrbArchive(request.body);
+      if(archive.manifest.engine==='texture') inspectOrbImage(archive.model); else inspectOrbGlb(archive.model);
+    } catch (error) {
+      return reply.code(400).send({error: error instanceof Error ? error.message : 'Archive invalide.'});
+    }
+    const id = request.query.id ?? archive.manifest.id;
+    const name = request.query.name ?? archive.manifest.name;
+    if (!isOrbPackId(id) || id === 'original' || typeof name !== 'string' || !name.trim() || name.length>80)
+      return reply.code(400).send({error:'Identifiant ou nom invalide.'});
+    const manifest = {...archive.manifest,id,name:name.trim()};
+    if (!isOrbPackManifest(manifest)) return reply.code(400).send({error:'Manifeste invalide.'});
+    if (orbPacks.get(id) || orbAssets.hasModel(id) || orbAssets.hasTexture(id))
+      return reply.code(409).send({error:'Identifiant deja utilise. Importez une copie avec un autre identifiant.'});
+    const previous = controller.snapshot().state.orbTheme ?? ORB_IMPORT_DEFAULT;
+    const next = {...previous,
+      nebulaByPack:{...previous.nebulaByPack,[id]:archive.effects},
+      nebulaStatesByPack:{...previous.nebulaStatesByPack,[id]:archive.states},
+    };
+    if (!isOrbThemeSettings(next)) return reply.code(400).send({error:'Limite ou parametres des effets invalides.'});
+    let assetSaved = false, packSaved = false, preferencesAttempted = false;
+    try {
+      const info = manifest.engine==='texture'?orbAssets.saveTexture(id,archive.model):orbAssets.saveModel(id,archive.model);
+      assetSaved = true;
+      const pack = orbPacks.install(manifest);
+      packSaved = true;
+      preferencesAttempted = true;
+      controller.setOrbTheme(next);
+      return reply.code(201).send({pack,info});
+    } catch (error) {
+      // Compensating rollback for a failed import; do not touch an existing pack.
+      if (preferencesAttempted) try {controller.setOrbTheme(previous);} catch (e) {request.log.error(e,'Orb ZIP preferences rollback');}
+      if (packSaved) try {orbPacks.remove(id);} catch (e) {request.log.error(e,'Orb ZIP pack rollback');}
+      if (assetSaved) try {orbAssets.remove(id);} catch (e) {request.log.error(e,'Orb ZIP asset rollback');}
+      request.log.error(error,'Orb ZIP import');
+      return reply.code(500).send({error:'Import ZIP impossible. Consultez les journaux si le probleme persiste.'});
+    }
+  });
+
+  app.get<{Params:{id:string}}>('/api/admin/orb-packs/:id/archive.zip', {
+    preHandler: requireAdmin,
+  }, async (request,reply) => {
+    const id=request.params.id;
+    if (!isOrbPackId(id)) return reply.code(400).send({error:'Identifiant invalide.'});
+    const pack=orbPacks.get(id);
+    if (!pack || !(pack.manifest.engine==='model3d'&&orbAssets.hasModel(id)||pack.manifest.engine==='texture'&&orbAssets.hasTexture(id)))
+      return reply.code(404).send({error:'Modele GLB introuvable.'});
+    try {
+      const saved=controller.snapshot().state.orbTheme ?? ORB_IMPORT_DEFAULT;
+      // Active pack: snapshot of saved global graphics. Inactive: manifest defaults.
+      const graphics=orbPacks.activeId()===id ? saved : pack.manifest.defaults;
+      const zip=encodeOrbArchive(pack.manifest,pack.manifest.engine==='texture'?orbAssets.readTexture(id):orbAssets.readModel(id),saved,graphics);
+      return reply.type('application/zip').header('Cache-Control','no-store')
+        .header('Content-Disposition',`attachment; filename="${id}.zip"`).send(zip);
+    } catch(error) {
+      request.log.error(error,'Orb ZIP export');
+      return reply.code(500).send({error:'Export ZIP impossible.'});
+    }
+  });
+
+  app.post<{Params:{id:string}}>('/api/admin/orb-packs/:id/apply-graphics', {
+    preHandler:requireAdmin,
+  }, async(request,reply)=>{
+    const id=request.params.id, pack=orbPacks.get(id);
+    if (!pack || !['model3d','texture'].includes(pack.manifest.engine) || orbPacks.activeId()!==id)
+      return reply.code(400).send({error:'Selectionnez d abord ce pack.'});
+    const saved=controller.snapshot().state.orbTheme ?? ORB_IMPORT_DEFAULT;
+    const defaults=archiveGraphics(pack.manifest.defaults,pack.manifest.engine==='texture'?'2d':'3d');
+    // Remove any previous custom graphics if the manifest does not supply them.
+    const next={...defaults,
+      ...(saved.nebulaByPack ? {nebulaByPack:saved.nebulaByPack}:{}),
+      ...(saved.nebulaStatesByPack ? {nebulaStatesByPack:saved.nebulaStatesByPack}:{}),
+    };
+    if (!isOrbThemeSettings(next)) return reply.code(400).send({error:'Reglages invalides.'});
+    controller.setOrbTheme(next);
+    return controller.snapshot();
+  });
+
+  // Dossier d'import local, distinct du stockage des modeles.
+  const orbImportDirectory = joinOrbPath(orbParentDir(config.databasePath), 'orb-import');
+  function localOrbFileLimit(name: string): number {
+    // Noms simples uniquement, sans sous-dossiers ni liens symboliques.
+    if (name.length > 180 || !/^[\p{L}\p{N}][\p{L}\p{N} ._()\-]*\.(glb|json|zip|png|webp)$/iu.test(name)) return 0;
+    if (/\.zip$/i.test(name)) return MAX_ORB_ARCHIVE_BYTES;
+    if (/\.glb$/i.test(name)) return MAX_ORB_GLB_BYTES;
+    if (/\.(png|webp)$/i.test(name)) return 8*1024*1024;
+    return 65536;
+  }
+  function checkedOrbDirectory() {
+    if (config.databasePath === ':memory:') throw new Error('Dossier indisponible');
+    if (!statOrbPath(orbImportDirectory).isDirectory()) throw new Error('Dossier invalide');
+    return orbImportDirectory;
+  }
+  app.get('/api/admin/orb-import/files', {preHandler:requireAdmin}, async (_request,reply) => {
+    try {
+      const directory = checkedOrbDirectory();
+      const files: {name:string; bytes:number}[] = [];
+      for (const entry of listOrbDirectory(directory,{withFileTypes:true})) {
+        const limit = localOrbFileLimit(entry.name);
+        if (!entry.isFile() || !limit) continue;
+        try {
+          const info = statOrbPath(joinOrbPath(directory,entry.name));
+          if (info.isFile() && info.size > 0 && info.size <= limit) files.push({name:entry.name,bytes:info.size});
+        } catch { /* fichier retire pendant le parcours */ }
+      }
+      return {files:files.sort((a,b)=>a.name.localeCompare(b.name)).slice(0,200)};
+    } catch {
+      return reply.code(404).send({error:'Dossier orb-import indisponible.'});
+    }
+  });
+  app.get<{Querystring:{name?:string}}>('/api/admin/orb-import/file', {preHandler:requireAdmin}, async (request,reply) => {
+    const name=request.query.name;
+    const limit=typeof name==='string' ? localOrbFileLimit(name) : 0;
+    if (typeof name!=='string' || !limit) return reply.code(400).send({error:'Nom de fichier invalide.'});
+    let fd: number | undefined;
+    try {
+      const directory=checkedOrbDirectory();
+      fd=openOrbFile(joinOrbPath(directory,name),orbFileFlags.O_RDONLY | orbFileFlags.O_NOFOLLOW | orbFileFlags.O_NONBLOCK);
+      const info=statOrbFile(fd);
+      if (!info.isFile() || info.size<1 || info.size>limit) throw new Error('Fichier invalide');
+      const data=Buffer.alloc(info.size);
+      let offset=0;
+      while (offset<data.length) {
+        const n=readOrbFile(fd,data,offset,data.length-offset,offset);
+        if (!n) throw new Error('Fichier incomplet');
+        offset+=n;
+      }
+      const after=statOrbFile(fd);
+      if (after.size!==info.size || after.mtimeMs!==info.mtimeMs) throw new Error('Fichier modifie pendant la lecture');
+      return reply.type('application/octet-stream').header('Cache-Control','no-store').send(data);
+    } catch {
+      return reply.code(400).send({error:'Fichier indisponible, interdit ou trop volumineux.'});
+    } finally {
+      if (fd!==undefined) closeOrbFile(fd);
+    }
+  });
+
+  // Renommer uniquement le manifeste. Le GLB et les preferences restent lies au meme ID.
+  app.patch<{Params:{id:string};Body:{name?:unknown}}>('/api/admin/orb-packs/:id/name', {preHandler:requireAdmin}, async (request,reply)=>{
+    const id=request.params.id, name=request.body?.name;
+    if (!isOrbPackId(id) || id==='original' || typeof name!=='string' || !name.trim() || name.length>80)
+      return reply.code(400).send({error:'Nom ou identifiant invalide.'});
+    const previous=orbPacks.get(id);
+    if (!previous) return reply.code(404).send({error:'Pack introuvable.'});
+    const manifest={...previous.manifest,name:name.trim()};
+    if (!isOrbPackManifest(manifest)) return reply.code(400).send({error:'Manifeste invalide.'});
+    const activeId=orbPacks.activeId();
+    try {
+      orbPacks.install(manifest,true);
+      if (orbPacks.get(id)?.enabled!==previous.enabled) orbPacks.setEnabled(id,previous.enabled);
+      if (orbPacks.activeId()!==activeId) orbPacks.activate(activeId);
+      syncActiveOrbPack();
+      return {packs:orbPacks.list(),activeId:orbPacks.activeId()};
+    } catch(error) {
+      // Restauration du manifeste et de son etat, jamais du fichier GLB.
+      try {
+        orbPacks.install(previous.manifest,true);
+        if (orbPacks.get(id)?.enabled!==previous.enabled) orbPacks.setEnabled(id,previous.enabled);
+        if (orbPacks.activeId()!==activeId) orbPacks.activate(activeId);
+        syncActiveOrbPack();
+      } catch(rollback) {request.log.error(rollback,'Orb rename rollback');}
+      request.log.error(error,'Orb rename');
+      return reply.code(500).send({error:'Renommage impossible.'});
+    }
+  });
+
+  // GLB replacement: administrator only, keep the same pack identity.
+  app.get<{Params:{id:string}}>('/api/admin/orb-packs/:id/model-backup',
+    {preHandler:requireAdmin}, async (request,reply)=>{
+      const id=request.params.id;
+      if (!isOrbPackId(id) || id==='original' || orbPacks.get(id)?.manifest.engine!=='model3d')
+        return reply.code(404).send({error:'Modele introuvable.'});
+      return {available:orbAssets.hasPreviousModel(id)};
+    });
+
+  app.post<{Params:{id:string}}>('/api/admin/orb-packs/:id/replace-model',
+    {preHandler:requireAdmin,bodyLimit:MAX_ORB_GLB_BYTES}, async (request,reply)=>{
+      const id=request.params.id;
+      if (!isOrbPackId(id) || id==='original' || orbPacks.get(id)?.manifest.engine!=='model3d')
+        return reply.code(404).send({error:'Modele introuvable.'});
+      if (!Buffer.isBuffer(request.body))
+        return reply.code(400).send({error:'Fichier GLB attendu.'});
+      try {inspectOrbGlb(request.body);} catch {
+        return reply.code(400).send({error:'Modele GLB invalide ou incompatible.'});
+      }
+      try {
+        return {info:orbAssets.replaceModelWithBackup(id,request.body)};
+      } catch(error) {
+        request.log.error(error,'Orb GLB replacement');
+        return reply.code(500).send({error:'Remplacement impossible. Aucun changement de manifeste.'});
+      }
+    });
+
+  app.post<{Params:{id:string}}>('/api/admin/orb-packs/:id/restore-model',
+    {preHandler:requireAdmin}, async (request,reply)=>{
+      const id=request.params.id;
+      if (!isOrbPackId(id) || id==='original' || orbPacks.get(id)?.manifest.engine!=='model3d')
+        return reply.code(404).send({error:'Modele introuvable.'});
+      if (!orbAssets.hasPreviousModel(id))
+        return reply.code(404).send({error:'Aucune version precedente disponible.'});
+      try {
+        return {info:orbAssets.restorePreviousModel(id)};
+      } catch(error) {
+        request.log.error(error,'Orb GLB restoration');
+        return reply.code(500).send({error:'Restauration impossible.'});
+      }
+    });
+
+  // The copied image belongs to the GLB pack, not to the source texture pack.
+  app.get<{Params:{id:string}}>('/api/orb-packs/:id/fallback.png',async(request,reply)=>{
+    if(!fromMachine(request)&&!lanAuthorized(request)) return reply.code(403).send({error:'Appareil non autorise.'});
+    const id=request.params.id;
+    if(!isOrbPackId(id)||id==='original'||orbPacks.get(id)?.manifest.engine!=='model3d'||!orbAssets.hasFallback(id))
+      return reply.code(404).send({error:'Secours 2D non configure.'});
+    return reply.type('image/png').header('X-Content-Type-Options','nosniff').header('Cache-Control','no-store').send(orbAssets.readFallback(id));
+  });
+  app.get<{Params:{id:string}}>('/api/admin/orb-packs/:id/fallback',{preHandler:requireAdmin},async(request,reply)=>{
+    const id=request.params.id;
+    if(!isOrbPackId(id)||id==='original'||orbPacks.get(id)?.manifest.engine!=='model3d') return reply.code(404).send({error:'Modele introuvable.'});
+    return {available:orbAssets.hasFallback(id)};
+  });
+  app.post<{Params:{id:string};Querystring:{source?:string}}>('/api/admin/orb-packs/:id/fallback',{preHandler:requireAdmin},async(request,reply)=>{
+    const id=request.params.id,source=request.query.source;
+    if(!isOrbPackId(id)||id==='original'||orbPacks.get(id)?.manifest.engine!=='model3d') return reply.code(404).send({error:'Modele introuvable.'});
+    if(!isOrbPackId(source)||source==='original'||orbPacks.get(source)?.manifest.engine!=='texture') return reply.code(400).send({error:'Orbe 2D source invalide.'});
+    try {orbAssets.saveFallbackFrom(id,source);return {available:true};}
+    catch(error) {request.log.error(error,'Orb fallback copy');return reply.code(400).send({error:'Copie du secours 2D impossible.'});}
+  });
+  app.delete<{Params:{id:string}}>('/api/admin/orb-packs/:id/fallback',{preHandler:requireAdmin},async(request,reply)=>{
+    const id=request.params.id;
+    if(!isOrbPackId(id)||id==='original'||orbPacks.get(id)?.manifest.engine!=='model3d') return reply.code(404).send({error:'Modele introuvable.'});
+    try {orbAssets.removeFallback(id);return {available:false};}
+    catch(error) {request.log.error(error,'Orb fallback removal');return reply.code(500).send({error:'Suppression du secours impossible.'});}
+  });
+
   function syncActiveOrbPack(): void {
     const id = orbPacks.activeId();
 
@@ -1930,6 +2197,36 @@ export async function createApp(
         .send(orbAssets.readModel(id));
     },
   );
+
+  app.addContentTypeParser('application/vnd.cornelius.orb-png', {parseAs:'buffer',bodyLimit:MAX_ORB_IMAGE_BYTES},
+    (_request,body,done)=>done(null,body));
+  app.get<{Params:{id:string}}>('/api/orb-packs/:id/image.png', async(request,reply)=>{
+    if (!fromMachine(request) && !lanAuthorized(request)) return reply.code(403).send({error:'Appareil non autorise.'});
+    const id=request.params.id;
+    if(!isOrbPackId(id)||id==='original'||orbPacks.get(id)?.manifest.engine!=='texture'||!orbAssets.hasTexture(id))
+      return reply.code(404).send({error:'Image introuvable.'});
+    return reply.type('image/png').header('X-Content-Type-Options','nosniff').header('Cache-Control','no-store').send(orbAssets.readTexture(id));
+  });
+  app.post<{Params:{id:string};Querystring:{name?:string}}>('/api/admin/orb-packs/image/:id',{
+    preHandler:requireAdmin,bodyLimit:MAX_ORB_IMAGE_BYTES,
+  },async(request,reply)=>{
+    const id=request.params.id,name=request.query.name;
+    if(!isOrbPackId(id)||id==='original'||typeof name!=='string'||!name.trim()||name.length>80||!Buffer.isBuffer(request.body))
+      return reply.code(400).send({error:'Parametres invalides.'});
+    if(orbPacks.get(id)||orbAssets.hasTexture(id)||orbAssets.hasModel(id)) return reply.code(409).send({error:'Identifiant deja utilise.'});
+    const manifest={formatVersion:1,id,name:name.trim(),version:'1.0.0',engine:'texture',baseTheme:'original',modes:['2d'],textures:['image.png'],
+      defaults:{...ORB_IMPORT_DEFAULT,theme:'original',renderMode:'2d'},effects:{...DEFAULT_ORB_PACK_EFFECTS}};
+    if(!isOrbPackManifest(manifest)) return reply.code(400).send({error:'Manifeste invalide.'});
+    let saved=false;
+    try {
+      const info=orbAssets.saveTexture(id,request.body);saved=true;
+      const pack=orbPacks.install(manifest);
+      return reply.code(201).send({pack,info});
+    } catch(error) {
+      if(saved) orbAssets.remove(id);
+      return reply.code(400).send({error:error instanceof Error?error.message:'Import image impossible.'});
+    }
+  });
 
   app.post(
     '/api/admin/orb-packs/glb/inspect',
@@ -2007,7 +2304,7 @@ export async function createApp(
 
       if (
         orbPacks.get(id) ||
-        orbAssets.hasModel(id)
+        orbAssets.hasTexture(id) || orbAssets.hasModel(id)
       ) {
         return reply.code(409).send({
           error: 'Un pack utilise deja cet identifiant.',
@@ -2081,7 +2378,7 @@ export async function createApp(
 
       try {
         if (
-          orbPacks.get(manifest.id)?.manifest.engine === 'model3d'
+          ['model3d','texture'].includes(orbPacks.get(manifest.id)?.manifest.engine ?? '')
         ) {
           return reply.code(409).send({
             error: 'Remplacement GLB par JSON interdit.',

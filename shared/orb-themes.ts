@@ -24,6 +24,8 @@ export const ORB_QUALITIES = [
   'eco',
   'normal',
   'high',
+  'ultra',
+  'custom',
 ] as const;
 
 export type OrbQuality = (typeof ORB_QUALITIES)[number];
@@ -42,6 +44,115 @@ export interface OrbThemeSettings {
   speed: number;
   reactivity: number;
   quality: OrbQuality;
+  graphics?: OrbGraphicsProfile;
+  nebulaByPack?: Record<string, NebulaEffectsSettings>;
+  nebulaStatesByPack?: Record<string, NebulaStateProfiles>;
+}
+
+// All values are relative to the original Nebula V3.1 look.
+export const DEFAULT_NEBULA_EFFECTS = {
+  plasma: 100,
+  turbulence: 100,
+  coreSize: 100,
+  coreLight: 100,
+  veilOpacity: 100,
+  fresnel: 100,
+  filamentLight: 100,
+  particles: 100,
+  orbitFlow: 100,
+  vocalPulse: 100,
+} as const;
+
+export type NebulaEffectsSettings = {
+  [K in keyof typeof DEFAULT_NEBULA_EFFECTS]: number;
+};
+
+export function resolveNebulaEffects(
+  settings: OrbThemeSettings,
+  packId: string,
+): NebulaEffectsSettings {
+  const map = settings.nebulaByPack;
+  return map && Object.prototype.hasOwnProperty.call(map, packId)
+    ? { ...DEFAULT_NEBULA_EFFECTS, ...map[packId] }
+    : { ...DEFAULT_NEBULA_EFFECTS };
+}
+
+export const NEBULA_STATES = ['idle', 'listening', 'thinking', 'speaking'] as const;
+export type NebulaState = (typeof NEBULA_STATES)[number];
+export interface NebulaStateSettings {
+  customColors: boolean;
+  primary: string;
+  secondary: string;
+  speed: number;
+  intensity: number;
+  movement: number;
+  pulse: number;
+}
+export type NebulaStateProfiles = Record<NebulaState, NebulaStateSettings>;
+const stateColors: Record<NebulaState, readonly [string, string]> = {
+  idle: ['#39aaff', '#a050f4'],
+  listening: ['#10d9a2', '#26e7ff'],
+  thinking: ['#8750ee', '#dc62ff'],
+  speaking: ['#269eff', '#8cf4ff'],
+};
+export function defaultNebulaState(state: NebulaState): NebulaStateSettings {
+  return {
+    customColors: false,
+    primary: stateColors[state][0], secondary: stateColors[state][1],
+    speed: 100, intensity: 100, movement: 100, pulse: 100,
+  };
+}
+export function resolveNebulaStates(settings: OrbThemeSettings, packId: string): NebulaStateProfiles {
+  const map = settings.nebulaStatesByPack;
+  if (map && Object.prototype.hasOwnProperty.call(map, packId)) return map[packId]!;
+  return {
+    idle: defaultNebulaState('idle'), listening: defaultNebulaState('listening'),
+    thinking: defaultNebulaState('thinking'), speaking: defaultNebulaState('speaking'),
+  };
+}
+export interface OrbGraphicsProfile {
+  fps: number;
+  resolution: number;
+  bloom: number;
+  bloomSize: number;
+}
+
+export const ORB_GRAPHICS_PROFILES: Record<
+  Exclude<OrbQuality, 'custom'>,
+  OrbGraphicsProfile
+> = {
+  eco: {
+    fps: 30,
+    resolution: 50,
+    bloom: 0,
+    bloomSize: 320,
+  },
+  normal: {
+    fps: 30,
+    resolution: 75,
+    bloom: 60,
+    bloomSize: 640,
+  },
+  high: {
+    fps: 60,
+    resolution: 85,
+    bloom: 100,
+    bloomSize: 960,
+  },
+  ultra: {
+    fps: 60,
+    resolution: 100,
+    bloom: 160,
+    bloomSize: 1280,
+  },
+};
+
+export function resolveOrbGraphics(
+  settings: OrbThemeSettings,
+): OrbGraphicsProfile {
+  return settings.quality === 'custom'
+    ? settings.graphics ?? ORB_GRAPHICS_PROFILES.high
+    : ORB_GRAPHICS_PROFILES[settings.quality];
 }
 
 export const DEFAULT_ORB_THEME: OrbThemeSettings = {
@@ -88,6 +199,57 @@ function inRange(
     value <= max;
 }
 
+export function isOrbGraphicsProfile(
+  value: unknown,
+): value is OrbGraphicsProfile {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value)
+  ) return false;
+
+  const g = value as Record<string, unknown>;
+
+  return (
+    inRange(g.fps, 15, 60) &&
+    inRange(g.resolution, 40, 100) &&
+    inRange(g.bloom, 0, 200) &&
+    inRange(g.bloomSize, 320, 1280)
+  );
+}
+
+function isNebulaEffectsMap(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  const keys = Object.keys(DEFAULT_NEBULA_EFFECTS);
+  return entries.length <= 256 && entries.every(([id, effects]) => {
+    if (!/^[a-z0-9][a-z0-9-]{2,63}$/.test(id)) return false;
+    if (!effects || typeof effects !== 'object' || Array.isArray(effects)) return false;
+    const values = effects as Record<string, unknown>;
+    return Object.keys(values).length === keys.length &&
+      keys.every(key => Object.prototype.hasOwnProperty.call(values, key) && inRange(values[key], 0, 200));
+  });
+}
+
+function isNebulaStatesMap(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return entries.length <= 256 && entries.every(([id, profiles]) => {
+    if (!/^[a-z0-9][a-z0-9-]{2,63}$/.test(id)) return false;
+    if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) return false;
+    const states = profiles as Record<string, unknown>;
+    return Object.keys(states).length === NEBULA_STATES.length && NEBULA_STATES.every(state => {
+      if (!Object.prototype.hasOwnProperty.call(states, state)) return false;
+      const p = states[state];
+      if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
+      const v = p as Record<string, unknown>;
+      return Object.keys(v).length === 7 && typeof v.customColors === 'boolean' &&
+        isColor(v.primary) && isColor(v.secondary) &&
+        inRange(v.speed, 0, 200) && inRange(v.intensity, 0, 200) &&
+        inRange(v.movement, 0, 200) && inRange(v.pulse, 0, 200);
+    });
+  });
+}
 export function isOrbThemeSettings(
   value: unknown,
 ): value is OrbThemeSettings {
@@ -110,6 +272,14 @@ export function isOrbThemeSettings(
     inRange(s.brightness, 10, 100) &&
     inRange(s.speed, 25, 200) &&
     inRange(s.reactivity, 0, 200) &&
-    isOrbQuality(s.quality)
+    isOrbQuality(s.quality) &&
+    (
+      s.graphics === undefined ||
+      isOrbGraphicsProfile(s.graphics)
+    ) && (
+      s.nebulaByPack === undefined || isNebulaEffectsMap(s.nebulaByPack)
+    ) && (
+      s.nebulaStatesByPack === undefined || isNebulaStatesMap(s.nebulaStatesByPack)
+    )
   );
 }

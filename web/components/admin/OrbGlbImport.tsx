@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { OrbGlbInfo } from '../../../server/orb-glb';
 
@@ -7,8 +7,10 @@ import { Button } from '../ui/button';
 
 export function OrbGlbImport({
   onImported,
+  selectedFile,
 }: {
   onImported: () => Promise<void>;
+  selectedFile?: File | null;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [info, setInfo] = useState<OrbGlbInfo | null>(null);
@@ -26,8 +28,17 @@ export function OrbGlbImport({
     setFile(null);
 
     try {
-      if (!/\.glb$/i.test(selected.name)) {
-        throw new Error('Fichier GLB attendu.');
+      const header = new Uint8Array(
+        await selected.slice(0, 4).arrayBuffer()
+      );
+
+      if (
+        header[0] !== 103 ||
+        header[1] !== 108 ||
+        header[2] !== 84 ||
+        header[3] !== 70
+      ) {
+        throw new Error('Signature GLB invalide.');
       }
 
       if (selected.size > 20 * 1024 * 1024) {
@@ -65,6 +76,15 @@ export function OrbGlbImport({
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (selectedFile) {
+      void inspect(selectedFile);
+    } else {
+      setFile(null);
+      setInfo(null);
+    }
+  }, [selectedFile]);
 
   async function install() {
     if (!file || !info) return;
@@ -107,17 +127,7 @@ export function OrbGlbImport({
         Format GLB 2.0 autonome, 20 Mo maximum.
       </p>
 
-      <input
-        type="file"
-        accept=".glb,model/gltf-binary"
-        disabled={busy}
-        className="block w-full text-sm"
-        onChange={event => {
-          const selected = event.target.files?.[0];
-          event.target.value = '';
-          if (selected) void inspect(selected);
-        }}
-      />
+
 
       {busy && (
         <p className="text-sm">

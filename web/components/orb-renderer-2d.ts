@@ -1,4 +1,4 @@
-import { ORB_THEMES } from '../../shared/orb-themes';
+import { ORB_THEMES, resolveNebulaStates } from '../../shared/orb-themes';
 import { createProceduralRenderer2D } from './orb-themes/renderers/procedural-2d';
 import { Color } from 'three';
 import type { createOrbRenderer } from './orb-renderer';
@@ -35,6 +35,7 @@ export function createOrbRenderer2D(canvas: HTMLCanvasElement) {
       ] as const),
   );
 
+  let texture:HTMLImageElement|null=null, loadedId:string|null=null, textureReady=false, textureTime=0;
   let pixelRatio = 1;
   let previous = 0;
   let time = 0;
@@ -193,7 +194,43 @@ export function createOrbRenderer2D(canvas: HTMLCanvasElement) {
         ? jarvis
         : visuals.get(settings.theme) ?? jarvis;
 
-      visual.render(ctx, size, size, frame);
+       const pack = input.orbPack;
+       const textureId = pack && (pack.manifest.engine==='texture'||pack.manifest.engine==='model3d') ? pack.manifest.id : null;
+       if (textureId !== loadedId) {
+         if (texture) { texture.onload = null; texture.onerror = null; texture.src = ''; }
+         loadedId = textureId; texture = null; textureReady = false;
+         if (textureId) {
+           const image = new Image();
+           texture = image;
+           image.onload = () => { if(texture===image) textureReady=true; };
+           image.onerror = () => { if(texture===image) textureReady=false; };
+           image.src = '/api/orb-packs/'+encodeURIComponent(textureId)+(pack?.manifest.engine==='model3d'?'/fallback.png':'/image.png');
+         }
+       }
+       if (textureId && texture && textureReady) {
+         const state = speaking ? 'speaking' : listening ? 'listening' : thinking ? 'thinking' : 'idle';
+         const profile = resolveNebulaStates(settings,textureId)[state];
+         const motion = input.reducedMotion ? 0 : 1;
+         textureTime += delta/1000 * settings.speed/100 * profile.speed/100 * motion;
+         const pulse = motion * (0.025*Math.sin(textureTime*2)*profile.movement/100 + (speech+microphone)*0.065*profile.pulse/100);
+         const extent = size * 0.88 * Math.max(0.75,Math.min(1.25,1+pulse));
+         const ratio = extent / Math.max(texture.naturalWidth,texture.naturalHeight);
+         const w=texture.naturalWidth*ratio,h=texture.naturalHeight*ratio;
+         ctx.save();
+         ctx.translate(size/2,size/2);
+         ctx.rotate(motion * Math.sin(textureTime*0.35)*0.10*profile.movement/100);
+         ctx.globalAlpha=Math.min(1,settings.brightness/100*profile.intensity/100*(0.5+0.5*awake));
+         ctx.drawImage(texture,-w/2,-h/2,w,h);
+         if(profile.customColors) {
+           // Transparent halo, no tint destructively applied to the source image.
+           const halo=ctx.createRadialGradient(0,0,extent*0.27,0,0,extent*0.55);
+           halo.addColorStop(0,profile.primary+'00');halo.addColorStop(0.63,profile.primary+'35');halo.addColorStop(0.83,profile.secondary+'28');halo.addColorStop(1,profile.secondary+'00');
+           ctx.fillStyle=halo;ctx.fillRect(-extent*0.55,-extent*0.55,extent*1.1,extent*1.1);
+         }
+         ctx.restore();
+       } else {
+         visual.render(ctx, size, size, frame);
+       }
 
       ctx.restore();
 
@@ -228,6 +265,7 @@ export function createOrbRenderer2D(canvas: HTMLCanvasElement) {
     },
 
     dispose() {
+      if(texture){texture.onload=null;texture.onerror=null;texture.src='';texture=null;}
       jarvis.dispose();
 
       for (const visual of visuals.values()) {
