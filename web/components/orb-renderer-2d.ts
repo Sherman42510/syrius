@@ -1,3 +1,5 @@
+import { ORB_THEMES } from '../../shared/orb-themes';
+import { createProceduralRenderer2D } from './orb-themes/renderers/procedural-2d';
 import { Color } from 'three';
 import type { createOrbRenderer } from './orb-renderer';
 import { DEFAULT_ORB_THEME } from '../../shared/orb-themes';
@@ -23,6 +25,15 @@ export function createOrbRenderer2D(canvas: HTMLCanvasElement) {
 
   const ctx = context;
   const jarvis = createJarvisRenderer2D();
+
+  const visuals = new Map(
+    ORB_THEMES
+      .filter(theme => theme !== 'jarvis')
+      .map(theme => [
+        theme,
+        createProceduralRenderer2D(theme),
+      ] as const),
+  );
 
   let pixelRatio = 1;
   let previous = 0;
@@ -178,7 +189,11 @@ export function createOrbRenderer2D(canvas: HTMLCanvasElement) {
         layout.orb.y - size / 2,
       );
 
-      jarvis.render(ctx, size, size, frame);
+      const visual = settings.theme === 'jarvis'
+        ? jarvis
+        : visuals.get(settings.theme) ?? jarvis;
+
+      visual.render(ctx, size, size, frame);
 
       ctx.restore();
 
@@ -214,6 +229,10 @@ export function createOrbRenderer2D(canvas: HTMLCanvasElement) {
 
     dispose() {
       jarvis.dispose();
+
+      for (const visual of visuals.values()) {
+        visual.dispose();
+      }
       ctx.clearRect(
         0, 0, canvas.width, canvas.height,
       );

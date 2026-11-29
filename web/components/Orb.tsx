@@ -1,3 +1,4 @@
+import { createOrbRenderer2D } from './orb-renderer-2d';
 import {
   DEFAULT_ORB_THEME,
   type OrbThemeSettings,
@@ -32,7 +33,22 @@ export const Orb = memo(function Orb({
   readAudio,
 }: OrbProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [rendererState, setRendererState] = useState<'loading' | 'three' | 'fallback'>('loading');
+
+  const fallbackKey = [
+    orbTheme.theme,
+    orbTheme.renderMode,
+    orbTheme.quality,
+    orbTheme.autoFallback,
+  ].join(':');
+
+  const [fallbackFor, setFallbackFor] =
+    useState<string | null>(null);
+
+  const effectiveMode =
+    orbTheme.renderMode === '2d' ||
+    (orbTheme.autoFallback && fallbackFor === fallbackKey)
+      ? '2d' : '3d';
+  const [rendererState, setRendererState] = useState<'loading' | 'three' | 'canvas2d' | 'fallback'>('loading');
   const [webSearchHeld, setWebSearchHeld] = useState(webSearchActive);
   const showWebSearchRim = phase === 'ready' && (webSearchActive || webSearchHeld);
   useEffect(() => {
@@ -74,12 +90,27 @@ export const Orb = memo(function Orb({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    let scene: ReturnType<typeof createOrbRenderer>;
+    let scene:
+      | ReturnType<typeof createOrbRenderer>
+      | ReturnType<typeof createOrbRenderer2D>;
     try {
-      scene = createOrbRenderer(canvas);
-      setRendererState('three');
+      if (effectiveMode === '2d') {
+        scene = createOrbRenderer2D(canvas);
+        setRendererState('canvas2d');
+      } else {
+        scene = createOrbRenderer(canvas);
+        setRendererState('three');
+      }
     } catch {
-      setRendererState('fallback');
+      if (
+        effectiveMode === '3d' &&
+        current.current.orbTheme.autoFallback
+      ) {
+        setFallbackFor(fallbackKey);
+      } else {
+        setRendererState('fallback');
+      }
+
       return;
     }
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -92,6 +123,10 @@ export const Orb = memo(function Orb({
     let height = 0;
     let ratio = 0;
     let contextLost = false;
+    let warmupUntil = performance.now() + 10000;
+    let windowStarted = performance.now();
+    let renderedFrames = 0;
+    let slowWindows = 0;
 
     const layout = (): SceneLayout => {
       const bounds = canvas.getBoundingClientRect();
@@ -169,9 +204,58 @@ export const Orb = memo(function Orb({
         },
         viewport,
       );
+
+      if (
+        effectiveMode === '3d' &&
+        props.orbTheme.autoFallback &&
+        !motion.matches
+      ) {
+        if (timestamp < warmupUntil) {
+          windowStarted = timestamp;
+          renderedFrames = 0;
+        } else {
+          renderedFrames++;
+
+          const elapsed = timestamp - windowStarted;
+
+          if (elapsed >= 5000) {
+            const fps = renderedFrames * 1000 / elapsed;
+
+            const minimum =
+              quality === 'eco' ? 10 :
+              quality === 'high' ? 40 : 20;
+
+            slowWindows = fps < minimum
+              ? slowWindows + 1 : 0;
+
+            windowStarted = timestamp;
+            renderedFrames = 0;
+
+            if (slowWindows >= 2) {
+              console.warn(
+                '[Orb V2] Passage automatique en 2D',
+                Math.round(fps),
+                'FPS',
+              );
+
+              cancelAnimationFrame(frame);
+              setFallbackFor(fallbackKey);
+            }
+          }
+        }
+      } else {
+        windowStarted = timestamp;
+        renderedFrames = 0;
+        slowWindows = 0;
+      }
     };
     const resume = () => {
       cancelAnimationFrame(frame);
+
+      warmupUntil = performance.now() + 10000;
+      windowStarted = performance.now();
+      renderedFrames = 0;
+      slowWindows = 0;
       if (!document.hidden && !contextLost) {
         last = -Infinity;
         frame = requestAnimationFrame(draw);
@@ -181,7 +265,15 @@ export const Orb = memo(function Orb({
       event.preventDefault();
       contextLost = true;
       cancelAnimationFrame(frame);
-      setRendererState('fallback');
+
+      if (
+        effectiveMode === '3d' &&
+        current.current.orbTheme.autoFallback
+      ) {
+        setFallbackFor(fallbackKey);
+      } else {
+        setRendererState('fallback');
+      }
     };
     const restored = () => {
       contextLost = false;
@@ -199,7 +291,7 @@ export const Orb = memo(function Orb({
       canvas.removeEventListener('webglcontextrestored', restored);
       scene.dispose();
     };
-  }, [fullscreen]);
+  }, [fullscreen, effectiveMode, fallbackKey]);
 
   const voicePhase =
     phase === 'ready' && activity && (!activity.endsAt || activity.endsAt > now)
@@ -210,13 +302,15 @@ export const Orb = memo(function Orb({
     <div
       className={`orb${fullscreen ? ' orb-fullscreen' : ''}`}
       data-renderer={rendererState}
+      data-orb-theme={orbTheme.theme}
+      data-orb-mode={effectiveMode}
       data-phase={phase}
       data-voice-phase={voicePhase}
       data-presence={presence}
       data-web-search={showWebSearchRim ? 'active' : 'idle'}
       aria-hidden="true"
     >
-      <canvas ref={canvasRef} />
+      <canvas key={effectiveMode + fallbackKey} ref={canvasRef} />
       {rendererState === 'fallback' && <span className="orb-fallback" />}
     </div>
   );

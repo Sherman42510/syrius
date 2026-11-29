@@ -1,3 +1,4 @@
+import { createProceduralRenderer3D } from './orb-themes/renderers/procedural-3d';
 import { createJarvisRenderer3D } from './orb-themes/renderers/jarvis/renderer-3d';
 import type { OrbRenderer3D } from './orb-themes/renderers/types';
 
@@ -279,6 +280,11 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
 
         if (settings.theme === 'jarvis') {
           independentRenderer = createJarvisRenderer3D();
+          scene.add(independentRenderer.group);
+        } else if (settings.theme !== 'original') {
+          independentRenderer =
+            createProceduralRenderer3D(settings.theme);
+
           scene.add(independentRenderer.group);
         }
 

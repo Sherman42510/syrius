@@ -163,14 +163,14 @@ export function createJarvisRenderer3D(): OrbRenderer3D {
 
         ring.rotation.x =
           Math.sin(time * 0.3 + index) *
-          depth * 0.55;
+          depth * 1.35;
 
         ring.rotation.y =
           Math.cos(time * 0.25 + index) *
-          depth * 0.45;
+          depth * 1.10;
 
         ring.position.z =
-          (index - 2) * depth * 0.12;
+          (index - 2) * depth * 0.25;
 
         ring.scale.setScalar(
           1 + voice * 0.045 *
