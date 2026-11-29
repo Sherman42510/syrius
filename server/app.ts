@@ -1889,6 +1889,48 @@ export async function createApp(
   );
 
 
+  function syncActiveOrbPack(): void {
+    const id = orbPacks.activeId();
+
+    controller.setActiveOrbPack(
+      id ? orbPacks.get(id) : null,
+    );
+  }
+
+  syncActiveOrbPack();
+
+  app.get<{ Params: { id: string } }>(
+    '/api/orb-packs/:id/model.glb',
+    async (request, reply) => {
+      if (
+        !fromMachine(request) &&
+        !lanAuthorized(request)
+      ) {
+        return reply.code(403).send({
+          error: 'Appareil non autorise.',
+        });
+      }
+
+      const id = request.params.id;
+      const pack = orbPacks.get(id);
+
+      if (
+        !pack ||
+        pack.manifest.engine !== 'model3d' ||
+        !orbAssets.hasModel(id)
+      ) {
+        return reply.code(404).send({
+          error: 'Modele introuvable.',
+        });
+      }
+
+      return reply
+        .type('model/gltf-binary')
+        .header('Cache-Control', 'no-store')
+        .send(orbAssets.readModel(id));
+    },
+  );
+
   app.post(
     '/api/admin/orb-packs/glb/inspect',
     {
@@ -2038,10 +2080,22 @@ export async function createApp(
       }
 
       try {
-        return orbPacks.install(
+        if (
+          orbPacks.get(manifest.id)?.manifest.engine === 'model3d'
+        ) {
+          return reply.code(409).send({
+            error: 'Remplacement GLB par JSON interdit.',
+          });
+        }
+
+        const pack = orbPacks.install(
           manifest,
           request.body.replace === true,
         );
+
+        syncActiveOrbPack();
+
+        return pack;
       } catch {
         return reply.code(409).send({
           error: 'Pack existant ou protege.',
@@ -2080,6 +2134,7 @@ export async function createApp(
 
       try {
         orbPacks.activate(id);
+        syncActiveOrbPack();
 
         return {
           activeId: orbPacks.activeId(),
@@ -2114,6 +2169,8 @@ export async function createApp(
           enabled,
         );
 
+        syncActiveOrbPack();
+
         return {
           activeId: orbPacks.activeId(),
           packs: orbPacks.list(),
@@ -2132,6 +2189,7 @@ export async function createApp(
     async (request, reply) => {
       try {
         orbPacks.remove(request.params.id);
+        syncActiveOrbPack();
         orbAssets.remove(request.params.id);
 
         return {

@@ -1,3 +1,10 @@
+import {
+  createGlbOrbRenderer,
+  type GlbOrbRenderer,
+} from './orb-themes/renderers/glb-renderer';
+
+import type { InstalledOrbPack } from '../../shared/orb-packs';
+
 import { createProceduralRenderer3D } from './orb-themes/renderers/procedural-3d';
 import { createJarvisRenderer3D } from './orb-themes/renderers/jarvis/renderer-3d';
 import type { OrbRenderer3D } from './orb-themes/renderers/types';
@@ -69,6 +76,7 @@ const cardBirthMs = 900;
 
 interface RenderInput {
   orbTheme?: OrbThemeSettings;
+  orbPack?: InstalledOrbPack | null;
   audio?: { input: number; output: number };
   phase: SessionPhase;
   activity: VoiceActivity | null;
@@ -240,6 +248,8 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
   scene.add(listeningLine);
   let activeTheme: OrbThemeId = 'original';
   let independentRenderer: OrbRenderer3D | null = null;
+  let glbRenderer: GlbOrbRenderer | null = null;
+  let activeGlbKey = '';
   let microphoneLevel = 0;
   let speechEnvelope = 0;
   let appearance: Appearance | null = null;
@@ -260,6 +270,33 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
     },
     render(input: RenderInput, layout: SceneLayout) {
       const settings = input.orbTheme ?? DEFAULT_ORB_THEME;
+
+      const pack = input.orbPack;
+
+      const glbKey =
+        pack?.manifest.engine === 'model3d'
+          ? pack.manifest.id + ':' + pack.installedAt
+          : '';
+
+      if (glbKey !== activeGlbKey) {
+        if (glbRenderer) {
+          scene.remove(glbRenderer.group);
+          glbRenderer.dispose();
+          glbRenderer = null;
+        }
+
+        activeGlbKey = glbKey;
+
+        if (glbKey && pack) {
+          const url =
+            '/api/orb-packs/' +
+            encodeURIComponent(pack.manifest.id) +
+            '/model.glb';
+
+          glbRenderer = createGlbOrbRenderer(url);
+          scene.add(glbRenderer.group);
+        }
+      }
 
       if (settings.theme !== activeTheme) {
         const theme = getOrbTheme(settings.theme);
@@ -498,9 +535,66 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
         });
       }
 
+      if (glbRenderer) {
+        glbRenderer.group.visible = glbRenderer.ready;
+
+        orb.visible = !glbRenderer.ready;
+        halo.visible = !glbRenderer.ready;
+
+        if (independentRenderer) {
+          independentRenderer.group.visible = false;
+        }
+
+        if (glbRenderer.ready) {
+          glbRenderer.group.position.copy(orb.position);
+          glbRenderer.group.scale.copy(orb.scale);
+
+          glbRenderer.update({
+            time: input.reducedMotion ? 0 : deformationTime,
+            delta: delta / 1000,
+
+            primaryColor:
+              '#' + uniforms.uColor.value.getHexString(),
+
+            secondaryColor:
+              '#' + uniforms.uAccent.value.getHexString(),
+
+            energy: uniforms.uEnergy.value,
+            speech: speechEnvelope,
+
+            microphone: Math.min(
+              1, microphoneLevel * reactivity,
+            ),
+
+            awake: a.awake,
+            offline: a.offline,
+            listening: a.listening,
+            thinking: a.thinking,
+            speaking: a.speaking,
+
+            webSearchActive: input.webSearchActive,
+            reducedMotion: input.reducedMotion,
+            settings,
+          });
+        }
+      } else {
+        orb.visible = independentRenderer === null;
+        halo.visible = independentRenderer === null;
+
+        if (independentRenderer) {
+          independentRenderer.group.visible = true;
+        }
+      }
+
       renderer.render(scene, camera);
     },
     dispose() {
+      if (glbRenderer) {
+        scene.remove(glbRenderer.group);
+        glbRenderer.dispose();
+        glbRenderer = null;
+      }
+
       if (independentRenderer) {
         scene.remove(independentRenderer.group);
         independentRenderer.dispose();

@@ -1,3 +1,4 @@
+import type { InstalledOrbPack } from '../../shared/orb-packs';
 import { createOrbRenderer2D } from './orb-renderer-2d';
 import {
   DEFAULT_ORB_THEME,
@@ -11,6 +12,7 @@ import type { PresencePose } from './orb-presence';
 
 interface OrbProps {
   orbTheme?: OrbThemeSettings;
+  orbPack?: InstalledOrbPack | null;
   phase: SessionPhase;
   activity?: VoiceActivity | null;
   now: number;
@@ -30,11 +32,14 @@ export const Orb = memo(function Orb({
   webSearchActive = false,
   fullscreen = false,
   orbTheme = DEFAULT_ORB_THEME,
+  orbPack = null,
   readAudio,
 }: OrbProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const fallbackKey = [
+    orbPack?.manifest.id ?? 'original',
+    orbPack?.installedAt ?? '',
     orbTheme.theme,
     orbTheme.renderMode,
     orbTheme.quality,
@@ -71,6 +76,7 @@ export const Orb = memo(function Orb({
     recognitionKey,
     webSearchActive: showWebSearchRim,
     orbTheme,
+    orbPack,
     readAudio,
     receivedAt: performance.now(),
   });
@@ -83,6 +89,7 @@ export const Orb = memo(function Orb({
     recognitionKey,
     webSearchActive: showWebSearchRim,
     orbTheme,
+    orbPack,
     readAudio,
     receivedAt,
   };
@@ -303,6 +310,7 @@ export const Orb = memo(function Orb({
       className={`orb${fullscreen ? ' orb-fullscreen' : ''}`}
       data-renderer={rendererState}
       data-orb-theme={orbTheme.theme}
+      data-orb-pack={orbPack?.manifest.id ?? 'original'}
       data-orb-mode={effectiveMode}
       data-phase={phase}
       data-voice-phase={voicePhase}

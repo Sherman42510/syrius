@@ -135,6 +135,7 @@ export function OrbThemeSettings({
             now={now}
             presence="aware"
             orbTheme={settings}
+            orbPack={state.activeOrbPack}
           />
         </div>
 

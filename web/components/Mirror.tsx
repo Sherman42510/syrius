@@ -421,6 +421,7 @@ export function Mirror({ connection }: { connection: MirrorConnection }) {
       <div className="mirror-orb-anchor" data-testid="mirror-orb" />
       <Orb
         orbTheme={state?.orbTheme}
+        orbPack={state?.activeOrbPack}
         fullscreen
         readAudio={readAudio}
         phase={phase}

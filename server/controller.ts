@@ -1,3 +1,4 @@
+import type { InstalledOrbPack } from '../shared/orb-packs.js';
 import {
   DEFAULT_ORB_THEME,
   type OrbThemeSettings,
@@ -256,6 +257,7 @@ export class SessionController {
   private privacyMode = false;
   private wakeWordEnabled = false;
   private advancedAudioBuffer = false;
+  private activeOrbPack: InstalledOrbPack | null = null;
   private orbTheme: OrbThemeSettings = { ...DEFAULT_ORB_THEME };
   private orbScale = ORB_SCALE_DEFAULT;
   private voiceProvider: VoiceProvider = 'openai';
@@ -463,6 +465,7 @@ export class SessionController {
       privacyMode: this.privacyMode,
       advancedAudioBuffer: this.advancedAudioBuffer,
       orbTheme: { ...this.orbTheme },
+      activeOrbPack: this.activeOrbPack,
       orbScale: this.orbScale,
       screensaver: {
         ...this.screensaver,
@@ -1065,6 +1068,11 @@ export class SessionController {
   }
   getDelegationModel(): string {
     return this.delegationModel;
+  }
+
+  setActiveOrbPack(pack: InstalledOrbPack | null): void {
+    this.activeOrbPack = pack;
+    this.publish();
   }
 
   setOrbTheme(settings: OrbThemeSettings): void {
