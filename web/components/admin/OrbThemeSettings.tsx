@@ -1,13 +1,11 @@
+import { OrbPacks } from './OrbPacks';
 import { useEffect, useState } from 'react';
 
 import type { MirrorState } from '../../../shared/types';
 
 import {
-  ORB_THEMES,
-  ORB_THEME_LABELS,
   DEFAULT_ORB_THEME,
   type OrbThemeSettings as Settings,
-  type OrbThemeId,
   type OrbQuality,
 } from '../../../shared/orb-themes';
 
@@ -108,6 +106,7 @@ export function OrbThemeSettings({
   ] as const;
 
   return (
+    <>
     <Card>
       <CardHeader>
         <CardTitle>Personnalisation de l’orbe</CardTitle>
@@ -159,23 +158,17 @@ export function OrbThemeSettings({
           ))}
         </div>
 
-        <label className="block space-y-2">
-          <span>Style de l’orbe</span>
-          <select
-            className="w-full rounded-md border bg-background p-2"
-            value={settings.theme}
-            onChange={event => update(
-              'theme',
-              event.target.value as OrbThemeId,
-            )}
-          >
-            {ORB_THEMES.map(theme => (
-              <option key={theme} value={theme}>
-                {ORB_THEME_LABELS[theme]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="rounded-lg border p-3">
+          <p className="text-sm font-medium">
+            Orbe installée
+          </p>
+          <p className="text-sm">
+            Cornelius original
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Orbe intégrée — restauration permanente
+          </p>
+        </div>
 
         <label className="block space-y-2">
           <span>Mode de rendu</span>
@@ -330,5 +323,7 @@ export function OrbThemeSettings({
 
       </CardContent>
     </Card>
+    <OrbPacks />
+    </>
   );
 }

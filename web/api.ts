@@ -1,3 +1,8 @@
+import type {
+  OrbPackManifest,
+  InstalledOrbPack,
+  OrbPacksView,
+} from '../shared/orb-packs';
 import type { OrbThemeSettings } from '../shared/orb-themes';
 import type { VoiceUsageView } from '../shared/voice-usage';
 import type { GooglePhotosSettings, GooglePhotosView } from '../shared/google-photos';
@@ -302,6 +307,44 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ voice }),
     }),
+  orbPacks: () =>
+    request<OrbPacksView>('/api/admin/orb-packs'),
+
+  importOrbPack: (
+    manifest: OrbPackManifest,
+    replace = false,
+  ) =>
+    request<InstalledOrbPack>('/api/admin/orb-packs', {
+      method: 'POST',
+      body: JSON.stringify({ manifest, replace }),
+    }),
+
+  exportOrbPack: (id: string) =>
+    request<OrbPackManifest>(
+      '/api/admin/orb-packs/' + encodeURIComponent(id),
+    ),
+
+  activateOrbPack: (id: string | null) =>
+    request<OrbPacksView>('/api/admin/orb-packs/active', {
+      method: 'PATCH',
+      body: JSON.stringify({ id }),
+    }),
+
+  enableOrbPack: (id: string, enabled: boolean) =>
+    request<OrbPacksView>(
+      '/api/admin/orb-packs/' + encodeURIComponent(id),
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+      },
+    ),
+
+  deleteOrbPack: (id: string) =>
+    request<OrbPacksView>(
+      '/api/admin/orb-packs/' + encodeURIComponent(id),
+      { method: 'DELETE' },
+    ),
+
   orbTheme: (settings: OrbThemeSettings) =>
     request<StateEvent>('/api/admin/orb-theme', {
       method: 'PATCH',

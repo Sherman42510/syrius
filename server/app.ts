@@ -1,3 +1,8 @@
+import { OrbPacksStore } from './orb-packs-store.js';
+import {
+  isOrbPackManifest,
+  isOrbPackId,
+} from '../shared/orb-packs.js';
 import { isOrbThemeSettings } from '../shared/orb-themes.js';
 import { validCustomProviderSettings, type MemoryFallback } from '../shared/custom-provider.js';
 import {
@@ -1857,11 +1862,162 @@ export async function createApp(
       return controller.snapshot();
     },
   );
+  const orbPacks = new OrbPacksStore(db);
+
+  app.get(
+    '/api/admin/orb-packs',
+    { preHandler: requireAdmin },
+    async () => ({
+      packs: orbPacks.list(),
+      activeId: orbPacks.activeId(),
+    }),
+  );
+
+  app.post<{ Body: {
+    manifest?: unknown;
+    replace?: boolean;
+  } }>(
+    '/api/admin/orb-packs',
+    {
+      preHandler: requireAdmin,
+      bodyLimit: 65536,
+    },
+    async (request, reply) => {
+      const manifest = request.body?.manifest;
+
+      if (!isOrbPackManifest(manifest)) {
+        return reply.code(400).send({
+          error: 'Manifeste invalide.',
+        });
+      }
+
+      if (
+        manifest.engine !== 'builtin' ||
+        manifest.model ||
+        manifest.preview ||
+        manifest.textures?.length
+      ) {
+        return reply.code(400).send({
+          error: 'Ce format graphique ne peut pas encore etre importe.',
+        });
+      }
+
+      try {
+        return orbPacks.install(
+          manifest,
+          request.body.replace === true,
+        );
+      } catch {
+        return reply.code(409).send({
+          error: 'Pack existant ou protege.',
+        });
+      }
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/api/admin/orb-packs/:id',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const pack = orbPacks.get(request.params.id);
+
+      if (!pack) {
+        return reply.code(404).send({
+          error: 'Pack introuvable.',
+        });
+      }
+
+      return pack.manifest;
+    },
+  );
+
+  app.patch<{ Body: { id?: unknown } }>(
+    '/api/admin/orb-packs/active',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const id = request.body?.id;
+
+      if (id !== null && !isOrbPackId(id)) {
+        return reply.code(400).send({
+          error: 'Identifiant invalide.',
+        });
+      }
+
+      try {
+        orbPacks.activate(id);
+
+        return {
+          activeId: orbPacks.activeId(),
+          packs: orbPacks.list(),
+        };
+      } catch {
+        return reply.code(400).send({
+          error: 'Pack absent ou desactive.',
+        });
+      }
+    },
+  );
+
+  app.patch<{
+    Params: { id: string };
+    Body: { enabled?: unknown };
+  }>(
+    '/api/admin/orb-packs/:id',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const enabled = request.body?.enabled;
+
+      if (typeof enabled !== 'boolean') {
+        return reply.code(400).send({
+          error: 'Valeur invalide.',
+        });
+      }
+
+      try {
+        orbPacks.setEnabled(
+          request.params.id,
+          enabled,
+        );
+
+        return {
+          activeId: orbPacks.activeId(),
+          packs: orbPacks.list(),
+        };
+      } catch {
+        return reply.code(404).send({
+          error: 'Pack introuvable.',
+        });
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    '/api/admin/orb-packs/:id',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      try {
+        orbPacks.remove(request.params.id);
+
+        return {
+          activeId: orbPacks.activeId(),
+          packs: orbPacks.list(),
+        };
+      } catch {
+        return reply.code(400).send({
+          error: 'Pack introuvable ou protege.',
+        });
+      }
+    },
+  );
+
   app.patch(
     '/api/admin/orb-theme',
     { preHandler: requireAdmin },
     async (request, reply) => {
-      if (!isOrbThemeSettings(request.body))
+      if (
+        !isOrbThemeSettings(request.body) ||
+        request.body.theme !== 'original'
+      )
         return reply.code(400).send({
           error: "Parametres de l'orbe invalides.",
         });

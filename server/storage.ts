@@ -764,7 +764,7 @@ export class SessionPreferences {
       };
 
       return isOrbThemeSettings(settings)
-        ? settings
+        ? { ...settings, theme: 'original' }
         : { ...DEFAULT_ORB_THEME };
     } catch {
       return { ...DEFAULT_ORB_THEME };
