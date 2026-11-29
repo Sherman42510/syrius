@@ -757,7 +757,11 @@ export class SessionPreferences {
       .get();
 
     try {
-      const settings = JSON.parse(String(row?.settings ?? '{}'));
+      const stored = JSON.parse(String(row?.settings ?? '{}'));
+      const settings = {
+        ...DEFAULT_ORB_THEME,
+        ...stored,
+      };
 
       return isOrbThemeSettings(settings)
         ? settings

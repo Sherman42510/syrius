@@ -82,6 +82,12 @@ export function OrbThemeSettings({
 
   const sliders = [
     {
+      key: 'depth',
+      label: 'Profondeur 3D',
+      min: 0,
+      max: 100,
+    },
+    {
       key: 'brightness',
       label: 'Luminosité',
       min: 10,
@@ -114,8 +120,7 @@ export function OrbThemeSettings({
       <CardContent className="space-y-5">
 
         <div
-          className="relative overflow-hidden rounded-xl bg-black"
-          style={{ height: 280 }}
+          className="orb-theme-preview relative overflow-hidden rounded-xl bg-black"
         >
           <Orb
             phase="ready"
@@ -170,6 +175,38 @@ export function OrbThemeSettings({
               </option>
             ))}
           </select>
+        </label>
+
+        <label className="block space-y-2">
+          <span>Mode de rendu</span>
+          <select
+            className="w-full rounded-md border bg-background p-2"
+            value={settings.renderMode}
+            onChange={event => update(
+              'renderMode',
+              event.target.value as '2d' | '3d',
+            )}
+          >
+            <option value="2d">
+              2D — Économique
+            </option>
+            <option value="3d">
+              3D — Relief léger
+            </option>
+          </select>
+        </label>
+
+        <label className="flex items-center gap-3">
+          <input
+            type="checkbox"
+            checked={settings.autoFallback}
+            disabled={settings.renderMode === '2d'}
+            onChange={event => update(
+              'autoFallback',
+              event.target.checked,
+            )}
+          />
+          Basculement automatique en 2D
         </label>
 
         <label className="flex items-center gap-3">
@@ -227,6 +264,10 @@ export function OrbThemeSettings({
             <input
               type="range"
               className="w-full accent-primary"
+              disabled={
+                slider.key === 'depth' &&
+                settings.renderMode === '2d'
+              }
               min={slider.min}
               max={slider.max}
               step={5}

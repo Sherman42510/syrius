@@ -28,7 +28,12 @@ export const ORB_QUALITIES = [
 
 export type OrbQuality = (typeof ORB_QUALITIES)[number];
 
+export type OrbRenderMode = '2d' | '3d';
+
 export interface OrbThemeSettings {
+  renderMode: OrbRenderMode;
+  depth: number;
+  autoFallback: boolean;
   theme: OrbThemeId;
   primaryColor: string;
   secondaryColor: string;
@@ -41,6 +46,9 @@ export interface OrbThemeSettings {
 
 export const DEFAULT_ORB_THEME: OrbThemeSettings = {
   theme: 'original',
+  renderMode: '3d',
+  depth: 25,
+  autoFallback: true,
   primaryColor: '#279fff',
   secondaryColor: '#9b63ff',
   dynamicColors: true,
@@ -93,6 +101,9 @@ export function isOrbThemeSettings(
 
   return (
     isOrbThemeId(s.theme) &&
+    (s.renderMode === '2d' || s.renderMode === '3d') &&
+    inRange(s.depth, 0, 100) &&
+    typeof s.autoFallback === 'boolean' &&
     isColor(s.primaryColor) &&
     isColor(s.secondaryColor) &&
     typeof s.dynamicColors === 'boolean' &&

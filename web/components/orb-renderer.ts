@@ -1,3 +1,6 @@
+import { createJarvisRenderer3D } from './orb-themes/renderers/jarvis/renderer-3d';
+import type { OrbRenderer3D } from './orb-themes/renderers/types';
+
 import {
   DEFAULT_ORB_THEME,
   type OrbThemeSettings,
@@ -235,6 +238,7 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
   listeningLine.visible = false;
   scene.add(listeningLine);
   let activeTheme: OrbThemeId = 'original';
+  let independentRenderer: OrbRenderer3D | null = null;
   let microphoneLevel = 0;
   let speechEnvelope = 0;
   let appearance: Appearance | null = null;
@@ -266,6 +270,20 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
         haloMaterial.vertexShader = theme.haloVertexShader;
         haloMaterial.fragmentShader = theme.haloFragmentShader;
         haloMaterial.needsUpdate = true;
+
+        if (independentRenderer) {
+          scene.remove(independentRenderer.group);
+          independentRenderer.dispose();
+          independentRenderer = null;
+        }
+
+        if (settings.theme === 'jarvis') {
+          independentRenderer = createJarvisRenderer3D();
+          scene.add(independentRenderer.group);
+        }
+
+        orb.visible = independentRenderer === null;
+        halo.visible = independentRenderer === null;
 
         activeTheme = settings.theme;
       }
@@ -433,9 +451,56 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
       uniforms.uColor.value.multiplyScalar(brightness);
       uniforms.uAccent.value.multiplyScalar(brightness);
 
+      if (independentRenderer) {
+        independentRenderer.group.position.copy(
+          orb.position,
+        );
+
+        independentRenderer.group.scale.copy(
+          orb.scale,
+        );
+
+        independentRenderer.update({
+          time: input.reducedMotion ? 0 : deformationTime,
+          delta: delta / 1000,
+
+          primaryColor:
+            '#' + uniforms.uColor.value.getHexString(),
+
+          secondaryColor:
+            '#' + uniforms.uAccent.value.getHexString(),
+
+          energy: uniforms.uEnergy.value,
+          speech: speechEnvelope,
+
+          microphone: Math.min(
+            1,
+            microphoneLevel * reactivity,
+          ),
+
+          awake: a.awake,
+          offline: a.offline,
+
+          listening: a.listening,
+          thinking: a.thinking,
+          speaking: a.speaking,
+
+          webSearchActive: input.webSearchActive,
+          reducedMotion: input.reducedMotion,
+
+          settings,
+        });
+      }
+
       renderer.render(scene, camera);
     },
     dispose() {
+      if (independentRenderer) {
+        scene.remove(independentRenderer.group);
+        independentRenderer.dispose();
+        independentRenderer = null;
+      }
+
       geometry.dispose();
       material.dispose();
       haloGeometry.dispose();

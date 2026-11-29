@@ -1482,3 +1482,27 @@ body {
   flex-shrink: 0;
   stroke-width: 1.75;
 }
+
+/* Orb Themes V2 - aperçu dans l'administration */
+.orb-theme-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 320px;
+  --orb-size: 300px;
+}
+
+.orb-theme-preview > .orb {
+  position: relative;
+  width: min(300px, 100%);
+  height: auto;
+  aspect-ratio: 1;
+  flex: 0 0 auto;
+}
+
+.orb-theme-preview > .orb canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
