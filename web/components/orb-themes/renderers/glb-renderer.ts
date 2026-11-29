@@ -1,0 +1,302 @@
+import {
+  AmbientLight,
+  AnimationMixer,
+  Box3,
+  DirectionalLight,
+  Group,
+  Mesh,
+  Texture,
+  Vector3,
+  type Material,
+  type Object3D,
+} from 'three';
+
+import {
+  GLTFLoader,
+} from 'three/addons/loaders/GLTFLoader.js';
+
+import type {
+  OrbRenderer3D,
+  OrbRenderFrame,
+} from './types';
+
+export interface GlbOrbRenderer
+  extends OrbRenderer3D {
+  readonly ready: boolean;
+  readonly failed: boolean;
+}
+
+function disposeModel(root: Object3D): void {
+  const materials = new Set<Material>();
+  const textures = new Set<Texture>();
+
+  root.traverse(object => {
+    if (!(object instanceof Mesh)) return;
+
+    object.geometry?.dispose();
+
+    const list = Array.isArray(object.material)
+      ? object.material
+      : [object.material];
+
+    for (const material of list) {
+      if (!material) continue;
+
+      materials.add(material);
+
+      for (const value of Object.values(material)) {
+        if (value instanceof Texture) {
+          textures.add(value);
+        }
+      }
+    }
+  });
+
+  for (const texture of textures) {
+    texture.dispose();
+  }
+
+  for (const material of materials) {
+    material.dispose();
+  }
+}
+
+export function createGlbOrbRenderer(
+  url: string,
+): GlbOrbRenderer {
+  const group = new Group();
+  const pivot = new Group();
+  const content = new Group();
+
+  group.add(pivot);
+  pivot.add(content);
+
+  const ambient = new AmbientLight(
+    0xffffff,
+    1.4,
+  );
+
+  const frontLight = new DirectionalLight(
+    0xffffff,
+    2.5,
+  );
+
+  frontLight.position.set(3, 5, 6);
+
+  const backLight = new DirectionalLight(
+    0x9bcfff,
+    1.5,
+  );
+
+  backLight.position.set(-4, 2, -3);
+
+  group.add(
+    ambient,
+    frontLight,
+    backLight,
+  );
+
+  let ready = false;
+  let failed = false;
+  let disposed = false;
+
+  let model: Object3D | null = null;
+  let mixer: AnimationMixer | null = null;
+
+  const abort = new AbortController();
+
+  const loader = new GLTFLoader();
+
+  async function load() {
+    try {
+      const response = await fetch(url, {
+        credentials: 'same-origin',
+        signal: abort.signal,
+        cache: 'no-store',
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `GLB HTTP ${response.status}`,
+        );
+      }
+
+      const buffer = await response.arrayBuffer();
+
+      if (buffer.byteLength > 20 * 1024 * 1024) {
+        throw new Error('Modele trop volumineux');
+      }
+
+      if (disposed) return;
+
+      const gltf = await loader.parseAsync(
+        buffer,
+        '',
+      );
+
+      if (disposed) {
+        disposeModel(gltf.scene);
+        return;
+      }
+
+      model = gltf.scene;
+
+      model.updateMatrixWorld(true);
+
+      const bounds = new Box3()
+        .setFromObject(model);
+
+      const size = bounds.getSize(
+        new Vector3(),
+      );
+
+      const center = bounds.getCenter(
+        new Vector3(),
+      );
+
+      const largest = Math.max(
+        size.x,
+        size.y,
+        size.z,
+      );
+
+      if (
+        bounds.isEmpty() ||
+        !Number.isFinite(largest) ||
+        largest <= 0 ||
+        !center.toArray().every(Number.isFinite)
+      ) {
+        throw new Error(
+          'Dimensions du modele invalides',
+        );
+      }
+
+      model.position.sub(center);
+
+      content.scale.setScalar(
+        2 / largest,
+      );
+
+      content.add(model);
+
+      if (gltf.animations.length > 0) {
+        mixer = new AnimationMixer(model);
+
+        const idle =
+          gltf.animations.find(
+            clip => /idle|repos/i.test(clip.name)
+          ) ?? gltf.animations[0];
+
+        if (idle) {
+          mixer.clipAction(idle).play();
+        }
+      }
+
+      ready = true;
+
+    } catch (error) {
+      if (disposed) return;
+
+      failed = true;
+
+      console.warn(
+        '[Orb GLB] Chargement impossible',
+        error,
+      );
+    }
+  }
+
+  void load();
+
+  return {
+    group,
+
+    get ready() {
+      return ready;
+    },
+
+    get failed() {
+      return failed;
+    },
+
+    update(frame: OrbRenderFrame) {
+      if (!ready || disposed) return;
+
+      const motion =
+        frame.reducedMotion ? 0 : 1;
+
+      const speed =
+        frame.settings.speed / 100;
+
+      const brightness =
+        frame.settings.brightness / 100;
+
+      const reaction =
+        Math.max(
+          0,
+          Math.min(1, frame.speech + frame.microphone),
+        );
+
+      const depth =
+        frame.settings.depth / 100;
+
+      pivot.rotation.y =
+        Math.sin(frame.time * 0.3)
+          * depth
+          * 0.65
+          * motion;
+
+      pivot.rotation.x =
+        Math.sin(frame.time * 0.2)
+          * depth
+          * 0.25
+          * motion;
+
+      const pulse =
+        1 + reaction * 0.08 * motion;
+
+      pivot.scale.setScalar(pulse);
+
+      ambient.intensity =
+        brightness * 1.4;
+
+      frontLight.intensity =
+        brightness * (2.5 + reaction);
+
+      backLight.intensity =
+        brightness * 1.5;
+
+      if (mixer && !frame.reducedMotion) {
+        mixer.update(
+          Math.min(frame.delta, 0.1) * speed,
+        );
+      }
+    },
+
+    dispose() {
+      disposed = true;
+
+      abort.abort();
+
+      if (mixer) {
+        mixer.stopAllAction();
+
+        if (model) {
+          mixer.uncacheRoot(model);
+        }
+
+        mixer = null;
+      }
+
+      if (model) {
+        disposeModel(model);
+        model.removeFromParent();
+        model = null;
+      }
+
+      group.clear();
+
+      ready = false;
+    },
+  };
+}
