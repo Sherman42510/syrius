@@ -1,4 +1,12 @@
 import {
+  DEFAULT_ORB_THEME,
+  type OrbThemeSettings,
+  type OrbThemeId,
+} from '../../shared/orb-themes';
+
+import { getOrbTheme } from './orb-themes';
+
+import {
   Color,
   Mesh,
   OrthographicCamera,
@@ -56,6 +64,7 @@ const cardTints: Record<string, string> = {
 const cardBirthMs = 900;
 
 interface RenderInput {
+  orbTheme?: OrbThemeSettings;
   audio?: { input: number; output: number };
   phase: SessionPhase;
   activity: VoiceActivity | null;
@@ -225,6 +234,7 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
   listeningLine.renderOrder = 1;
   listeningLine.visible = false;
   scene.add(listeningLine);
+  let activeTheme: OrbThemeId = 'original';
   let microphoneLevel = 0;
   let speechEnvelope = 0;
   let appearance: Appearance | null = null;
@@ -244,6 +254,26 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
       camera.updateProjectionMatrix();
     },
     render(input: RenderInput, layout: SceneLayout) {
+      const settings = input.orbTheme ?? DEFAULT_ORB_THEME;
+
+      if (settings.theme !== activeTheme) {
+        const theme = getOrbTheme(settings.theme);
+
+        material.vertexShader = theme.vertexShader;
+        material.fragmentShader = theme.fragmentShader;
+        material.needsUpdate = true;
+
+        haloMaterial.vertexShader = theme.haloVertexShader;
+        haloMaterial.fragmentShader = theme.haloFragmentShader;
+        haloMaterial.needsUpdate = true;
+
+        activeTheme = settings.theme;
+      }
+
+      const animationSpeed = settings.speed / 100;
+      const brightness = settings.brightness / 100;
+      const reactivity = settings.reactivity / 100;
+
       const target = appearanceFor(input);
       const motion = presenceMotion({
         pose: input.presence,
@@ -283,7 +313,11 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
         ? 0.35
         : Math.pow((Math.sin(voiceTime * 9.2) + 1) / 2, 2) *
           (0.45 + 0.55 * Math.pow(Math.sin(voiceTime * 3.7 + 0.4), 2));
-      const speech = input.audio ? input.audio.output : a.speaking * syllable;
+      const speech = Math.min(
+        1,
+        (input.audio ? input.audio.output : a.speaking * syllable)
+          * reactivity,
+      );
       // Envelope follower: the voice drives the colour, but the shape stays smooth.
       speechEnvelope +=
         (speech - speechEnvelope) * (1 - Math.exp(-delta / (speech > speechEnvelope ? 70 : 240)));
@@ -343,7 +377,10 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
         u.uVoice!.value = speechEnvelope * (index === 0 ? 1 : 0.35);
         u.uMotion!.value = input.reducedMotion ? 0 : 1;
       });
-      deformationTime += (delta / 1000) * (0.8 + a.thinking * 0.5);
+      deformationTime +=
+        (delta / 1000) *
+        (0.8 + a.thinking * 0.5) *
+        animationSpeed;
       const pulse =
         input.reducedMotion || input.phase !== 'connecting'
           ? 0
@@ -356,7 +393,13 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
       uniforms.uTime.value = input.reducedMotion ? 0 : deformationTime;
       uniforms.uEnergy.value = Math.min(1, a.energy + pulse);
       uniforms.uSpeech.value =
-        speechEnvelope + a.listening * (0.5 + 0.5 * Math.sin(voiceTime * 2.8)) * 0.15;
+        Math.min(
+          1,
+          speechEnvelope +
+            a.listening *
+              (0.5 + 0.5 * Math.sin(voiceTime * 2.8)) *
+              0.15 * reactivity,
+        );
       uniforms.uShimmer.value = input.reducedMotion ? 0 : Math.min(1, shimmer);
       uniforms.uWebSearch.value = input.webSearchActive
         ? input.reducedMotion
@@ -374,6 +417,22 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
         saturation * 0.92,
         Math.min(0.72, lightness + 0.04),
       );
+      if (!settings.dynamicColors) {
+        uniforms.uColor.value.set(settings.primaryColor);
+        uniforms.uAccent.value.set(settings.secondaryColor);
+
+        // Conserver l'indication de veille hors conversation.
+        uniforms.uColor.value.lerp(
+          new Color('#555555'), a.offline * 0.92,
+        );
+        uniforms.uAccent.value.lerp(
+          new Color('#555555'), a.offline * 0.92,
+        );
+      }
+
+      uniforms.uColor.value.multiplyScalar(brightness);
+      uniforms.uAccent.value.multiplyScalar(brightness);
+
       renderer.render(scene, camera);
     },
     dispose() {

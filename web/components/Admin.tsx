@@ -27,6 +27,7 @@ import { CoreUpdateCard } from './admin/CoreUpdate';
 import { VoiceSettings } from './admin/VoiceSettings';
 import { VoiceUsageCard } from './admin/VoiceUsage';
 import { OrbScaleSettings } from './admin/OrbScaleSettings';
+import { OrbThemeSettings } from './admin/OrbThemeSettings';
 import { ScreensaverSettings } from './admin/ScreensaverSettings';
 import { Secrets } from './admin/Secrets';
 import { NetworkAccess } from './admin/NetworkAccess';
@@ -656,6 +657,7 @@ export function Admin({
                     />
                   )}
                   {section === 'screensaver' && <OrbScaleSettings state={state} run={run} />}
+                  {section === 'screensaver' && <OrbThemeSettings state={state} run={run} />}
                   {section === 'screensaver' && <ScreensaverSettings state={state} run={run} />}
                   {section === 'modules' && (
                     <Addons

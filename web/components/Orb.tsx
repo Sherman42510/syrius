@@ -1,9 +1,15 @@
+import {
+  DEFAULT_ORB_THEME,
+  type OrbThemeSettings,
+} from '../../shared/orb-themes';
+
 import { memo, useEffect, useRef, useState } from 'react';
 import type { SessionPhase, VoiceActivity } from '../../shared/types';
 import { createOrbRenderer, ORB_SIZE, type SceneLayout } from './orb-renderer';
 import type { PresencePose } from './orb-presence';
 
 interface OrbProps {
+  orbTheme?: OrbThemeSettings;
   phase: SessionPhase;
   activity?: VoiceActivity | null;
   now: number;
@@ -22,6 +28,7 @@ export const Orb = memo(function Orb({
   recognitionKey = null,
   webSearchActive = false,
   fullscreen = false,
+  orbTheme = DEFAULT_ORB_THEME,
   readAudio,
 }: OrbProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -47,6 +54,7 @@ export const Orb = memo(function Orb({
     presence,
     recognitionKey,
     webSearchActive: showWebSearchRim,
+    orbTheme,
     readAudio,
     receivedAt: performance.now(),
   });
@@ -58,6 +66,7 @@ export const Orb = memo(function Orb({
     presence,
     recognitionKey,
     webSearchActive: showWebSearchRim,
+    orbTheme,
     readAudio,
     receivedAt,
   };
@@ -121,16 +130,32 @@ export const Orb = memo(function Orb({
     const draw = (timestamp: number) => {
       if (document.hidden || contextLost) return;
       frame = requestAnimationFrame(draw);
-      const interval = motion.matches ? 250 : 1000 / 30;
+      const quality = current.current.orbTheme.quality;
+
+      const qualityFps =
+        quality === 'eco' ? 15 :
+        quality === 'high' ? 60 : 30;
+
+      const interval = motion.matches
+        ? 250
+        : 1000 / qualityFps;
       if (timestamp - last < interval - 0.5) return;
       last = Number.isFinite(last)
         ? timestamp - Math.max(0, (timestamp - last) % interval)
         : timestamp;
       const viewport = layout();
-      if (width !== viewport.width || height !== viewport.height || ratio !== devicePixelRatio) {
+      const targetRatio = quality === 'eco'
+        ? Math.min(devicePixelRatio, 1)
+        : devicePixelRatio;
+
+      if (
+        width !== viewport.width ||
+        height !== viewport.height ||
+        ratio !== targetRatio
+      ) {
         width = viewport.width;
         height = viewport.height;
-        ratio = devicePixelRatio;
+        ratio = targetRatio;
         scene.resize(width, height, ratio);
       }
       const props = current.current;
