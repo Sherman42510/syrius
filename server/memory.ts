@@ -663,7 +663,7 @@ export class PersonalMemory {
     );
 
     const remember =
-      /^(?:retiens|memorise|enregistre|note|souviens toi|rappelle toi|garde(?: en memoire)?|peux tu (?:retenir|memoriser|enregistrer|noter|garder))\b/u;
+      /^(?:retiens|memorise|enregistre|sauvegarde|note|souviens toi|rappelle toi|garde(?: en memoire)?|(?:peux tu|pourrais tu) (?:retenir|memoriser|enregistrer|sauvegarder|noter|garder)|(?:je veux|je voudrais|j aimerais) que tu (?:retiennes|memorises|enregistres|sauvegardes|notes|gardes))\b/u;
 
     const forget =
       /^(?:oublie|supprime|efface|peux tu (?:oublier|supprimer|effacer))\b/u;
@@ -903,23 +903,36 @@ export class PersonalMemory {
     const deadline = Date.now() + 2000;
     const initialIdentity = this.identity(scope);
 
+    if (!initialIdentity)
+      return this.memoryDiagnosticFailure(
+        'initial_identity_unavailable',
+        'Memoire personnelle indisponible.',
+      );
+
     while (true) {
       this.tick();
 
       const identity = this.identity(scope);
 
-      if (
-        signal?.aborted ||
-        this.disposed ||
-        !initialIdentity ||
-        !identity ||
-        !same(initialIdentity, identity)
-      )
-        return toolFailure('Memoire personnelle indisponible.');
+      const reason =
+        signal?.aborted ? 'session_aborted' :
+        this.disposed ? 'memory_disposed' :
+        !identity ? 'identity_lost_during_wait' :
+        !same(initialIdentity, identity) ? 'identity_changed' :
+        null;
+
+      if (reason)
+        return this.memoryDiagnosticFailure(
+          reason,
+          'Memoire personnelle indisponible.',
+        );
 
       if (
-        this.explicitMemoryIntent(scope, identity, 'remember') ||
-        Date.now() >= deadline
+        identity &&
+        (
+          this.explicitMemoryIntent(scope, identity, 'remember') ||
+          Date.now() >= deadline
+        )
       )
         return this.remember(scope, args);
 

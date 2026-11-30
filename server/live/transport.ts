@@ -1771,7 +1771,18 @@ export class LiveTransport implements SessionTransport {
         args,
         active.abort.signal,
       );
-    } catch {
+    } catch (error) {
+      this.logs?.write(
+        'warn',
+        'memory',
+        'Exception outil memoire',
+        {
+          reason: 'internal_exception',
+          errorType: error instanceof Error ? error.name : 'unknown',
+          aborted: active.abort.signal.aborted,
+          interactionId: active.scope.interactionId,
+        },
+      );
       result = toolFailure('Memoire personnelle indisponible.');
     }
 

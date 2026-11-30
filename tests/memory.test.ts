@@ -1420,3 +1420,35 @@ test('voice memory: pending storage cancelled by ambiguous presence', async (t) 
   assert.equal((await pending).status, 'failed');
   assert.equal(f.repository.list(f.alice.id).length, 0);
 });
+
+for (const phrase of [
+  'Sauvegarde mon nombre 7429.',
+  'Peux-tu sauvegarder mon nombre 7429.',
+  'Pourrais-tu memoriser mon nombre 7429.',
+  'Je voudrais que tu retiennes mon nombre 7429.',
+  "J'aimerais que tu memorises mon nombre 7429.",
+]) {
+  test(`voice memory: natural command ${phrase}`, async (t) => {
+    const f = await liveFixture(t);
+
+    f.advance(700);
+    f.input('natural-command', phrase, 100, 600);
+    f.advance(100);
+
+    const result = await f.memory.rememberWhenReady(
+      f.scope,
+      {
+        topic: 'nombre',
+        fact: '7429',
+        durationMs: null,
+        permanent: false,
+      },
+    );
+
+    assert.equal(result.status, 'succeeded');
+    assert.equal(
+      f.repository.list(f.alice.id)[0]!.fact,
+      '7429',
+    );
+  });
+}
