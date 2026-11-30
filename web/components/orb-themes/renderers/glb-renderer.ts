@@ -4,6 +4,8 @@ import { resolveNebulaStates, NEBULA_STATES } from '../../../../shared/orb-theme
 import {
   AmbientLight,
   AnimationMixer,
+  AnimationUtils,
+  type AnimationAction,
   Box3,
   DirectionalLight,
   Group,
@@ -125,6 +127,24 @@ export function createGlbOrbRenderer(
   let accessorySpeech = 0;
   let accessoryTime = 0;
   let mixer: AnimationMixer | null = null;
+
+  const universalActions: AnimationAction[] = [];
+  const universalWeights = [1, 0, 0, 0];
+
+  let universalAudio: AnimationAction | null = null;
+  let universalAudioLevel = 0;
+  let universalPackId = '';
+
+  const universalTint: {
+    material: MeshStandardMaterial;
+    base: Color;
+    channel: 'primary' | 'secondary';
+    mix: number;
+  }[] = [];
+
+  const universalPrimary = new Color();
+  const universalSecondary = new Color();
+  const universalScratch = new Color();
   let nebula: ReturnType<typeof createNebulaEffects> = null;
 
   const abort = new AbortController();
@@ -227,8 +247,95 @@ export function createGlbOrbRenderer(
       content.add(model);
       const packId = new URL(url, window.location.href).pathname
         .match(/\/api\/orb-packs\/([a-z0-9][a-z0-9-]{2,63})\/model\.glb$/)?.[1];
-      nebula = createNebulaEffects(model, packId ?? '');
-      if (model.getObjectByName('SyriusLotus')) {
+      const stateClips = [
+        'SyriusIdle',
+        'SyriusListening',
+        'SyriusThinking',
+        'SyriusSpeaking',
+      ].map(name =>
+        gltf.animations.find(
+          clip => clip.name === name && clip.duration > 0
+        )
+      );
+
+      if (stateClips.every(clip => clip !== undefined)) {
+        universalPackId = packId ?? '';
+        mixer = new AnimationMixer(model);
+
+        for (const [index, clip] of stateClips.entries()) {
+          const action = mixer.clipAction(clip!);
+
+          action
+            .setEffectiveWeight(index === 0 ? 1 : 0)
+            .play();
+
+          universalActions.push(action);
+        }
+
+        const audio = gltf.animations.find(clip =>
+          clip.name === 'SyriusAudio' &&
+          clip.duration > 0 &&
+          clip.tracks.length > 0 &&
+          clip.tracks.every(track =>
+            /\\.morphTargetInfluences(?:\\[.*\\])?$/.test(track.name)
+          )
+        );
+
+        if (audio) {
+          const additive =
+            AnimationUtils.makeClipAdditive(audio.clone());
+
+          universalAudio = mixer.clipAction(additive);
+
+          universalAudio.setEffectiveWeight(0).play();
+          universalAudio.paused = true;
+
+          universalAudio.time = Math.max(
+            0, additive.duration - 0.0001
+          );
+        }
+
+        const seen = new Set<MeshStandardMaterial>();
+
+        model.traverse(object => {
+          if (!(object instanceof Mesh)) return;
+
+          const materials = Array.isArray(object.material)
+            ? object.material
+            : [object.material];
+
+          for (const mat of materials) {
+            if (
+              !(mat instanceof MeshStandardMaterial) ||
+              seen.has(mat)
+            ) continue;
+
+            const channel = mat.userData.syriusTint;
+
+            if (
+              channel !== 'primary' &&
+              channel !== 'secondary'
+            ) continue;
+
+            const mix = mat.userData.syriusTintMix;
+
+            universalTint.push({
+              material: mat,
+              base: mat.color.clone(),
+              channel,
+              mix: typeof mix === 'number' &&
+                Number.isFinite(mix)
+                  ? Math.max(0, Math.min(1, mix))
+                  : 1,
+            });
+
+            seen.add(mat);
+          }
+        });
+      } else {
+        nebula = createNebulaEffects(model, packId ?? '');
+      }
+      if (!universalActions.length && model.getObjectByName('SyriusLotus')) {
         lotusPackId = packId ?? '';
         model.traverse(object => {
           if (!(object instanceof Mesh)) return;
@@ -244,7 +351,7 @@ export function createGlbOrbRenderer(
         });
       }
 
-      if (gltf.animations.length > 0) {
+      if (!universalActions.length && gltf.animations.length > 0) {
         mixer = new AnimationMixer(model);
 
         const idle =
@@ -330,6 +437,126 @@ export function createGlbOrbRenderer(
 
       backLight.intensity =
         brightness * 1.5;
+
+      if (universalActions.length && mixer) {
+        const dt = Math.max(
+          0, Math.min(0.1, frame.delta)
+        );
+
+        const clamp = (x: number) =>
+          Math.max(0, Math.min(1, x));
+
+        const listen = clamp(frame.listening);
+        const think = clamp(frame.thinking);
+        const speak = clamp(frame.speaking);
+
+        const sum = listen + think + speak;
+        const div = Math.max(1, sum);
+
+        const target = [
+          Math.max(0, 1 - sum),
+          listen / div,
+          think / div,
+          speak / div,
+        ];
+
+        const blend = frame.reducedMotion
+          ? 1
+          : 1 - Math.exp(-dt * 5);
+
+        const profiles = resolveNebulaStates(
+          frame.settings, universalPackId
+        );
+
+        let intensity = 0;
+        let pulse = 0;
+        let movement = 0;
+
+        universalPrimary.setRGB(0, 0, 0);
+        universalSecondary.setRGB(0, 0, 0);
+
+        NEBULA_STATES.forEach((state, index) => {
+          const w = universalWeights[index]! +
+            (target[index]! - universalWeights[index]!) * blend;
+
+          universalWeights[index] = w;
+
+          const p = profiles[state];
+          const action = universalActions[index]!;
+
+          action.setEffectiveWeight(w);
+
+          action.setEffectiveTimeScale(
+            frame.reducedMotion
+              ? 0
+              : speed * p.speed / 100
+          );
+
+          if (frame.reducedMotion) {
+            action.time = 0;
+          }
+
+          intensity += w * p.intensity / 100;
+          pulse += w * p.pulse / 100;
+          movement += w * p.movement / 100;
+
+          universalPrimary.add(
+            universalScratch.set(
+              p.customColors ? p.primary : frame.primaryColor
+            ).multiplyScalar(w)
+          );
+
+          universalSecondary.add(
+            universalScratch.set(
+              p.customColors ? p.secondary : frame.secondaryColor
+            ).multiplyScalar(w)
+          );
+        });
+
+        // Le GLB definit lui-meme son orientation.
+        pivot.rotation.set(0, 0, 0);
+        pivot.scale.setScalar(1);
+
+        const audioTarget = clamp(
+          (
+            clamp(frame.speech) * speak +
+            clamp(frame.microphone) * listen
+          ) * frame.settings.reactivity / 100
+        );
+
+        universalAudioLevel = frame.reducedMotion
+          ? 0
+          : universalAudioLevel +
+            (audioTarget - universalAudioLevel) *
+            (1 - Math.exp(-dt * 12));
+
+        universalAudio?.setEffectiveWeight(
+          clamp(universalAudioLevel * pulse * movement)
+        );
+
+        mixer.update(dt);
+
+        ambient.intensity =
+          brightness * intensity * 1.4;
+
+        frontLight.intensity =
+          brightness * intensity *
+          (2.5 + universalAudioLevel);
+
+        backLight.intensity =
+          brightness * intensity * 1.5;
+
+        for (const tint of universalTint) {
+          tint.material.color.copy(tint.base).lerp(
+            tint.channel === 'primary'
+              ? universalPrimary
+              : universalSecondary,
+            tint.mix
+          );
+        }
+
+        return;
+      }
 
       // Optional, named accessory nodes. Other GLBs remain unchanged.
       if (hat || pompon) {
