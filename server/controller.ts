@@ -287,7 +287,12 @@ export class SessionController {
       !['connecting', 'ready', 'closing'].includes(this.session.phase)
     ) return null;
 
-    return this.profileOrbResolver?.(this.profile.id) ?? null;
+    try {
+      return this.profileOrbResolver?.(this.profile.id) ?? null;
+    } catch (error) {
+      console.warn('[Orb] Resolution du profil impossible', error);
+      return null;
+    }
   }
   private orbTheme: OrbThemeSettings = { ...DEFAULT_ORB_THEME };
   private orbScale = ORB_SCALE_DEFAULT;
@@ -492,12 +497,18 @@ export class SessionController {
     const visibleCards = this.cards.filter((card) => card.expiresAt > now && this.current(card));
     const sessionOrbPack = this.resolveSessionOrb();
 
-    const personalGraphics = sessionOrbPack && this.profile
-      ? this.profileOrbGraphicsResolver?.(
+    let personalGraphics: OrbThemeSettings | null = null;
+
+    if (sessionOrbPack && this.profile) {
+      try {
+        personalGraphics = this.profileOrbGraphicsResolver?.(
           this.profile.id,
           sessionOrbPack.manifest.id,
-        ) ?? null
-      : null;
+        ) ?? null;
+      } catch (error) {
+        console.warn('[Orb] Reglages graphiques du profil indisponibles', error);
+      }
+    }
 
     const sessionOrbTheme = sessionOrbPack
       ? {

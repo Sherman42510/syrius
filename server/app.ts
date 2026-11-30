@@ -2735,6 +2735,7 @@ export async function createApp(
         }
       });
       socket.on('message', (data) => {
+        if (serverShuttingDown) return;
         const client = clients.get(socket);
         if (!client || !clientActive(client)) return socket.close(1008, 'Connexion expirée');
         try {
@@ -2764,6 +2765,10 @@ export async function createApp(
       });
       socket.on('error', () => socket.close());
       socket.on('close', (code: number) => {
+        if (serverShuttingDown) {
+          clients.delete(socket);
+          return;
+        }
         logs.write('info', 'local', 'Navigateur déconnecté', { role, code });
         clients.delete(socket);
         if (kiosk?.socket === socket) {
@@ -2869,7 +2874,10 @@ export async function createApp(
         }, 1000);
   heartbeatTimer?.unref();
   controllerTimer?.unref();
+  let serverShuttingDown = false;
+
   app.addHook('onClose', async () => {
+    serverShuttingDown = true;
     if (updateTimer) clearTimeout(updateTimer);
     await googlePhotos.dispose();
     logs.write('info', 'local', 'Arrêt du serveur');
