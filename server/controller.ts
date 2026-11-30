@@ -269,6 +269,18 @@ export class SessionController {
     this.publish();
   }
 
+  private profileOrbGraphicsResolver:
+    ((profileId: string, packId: string) => OrbThemeSettings | null)
+    | null = null;
+
+  setProfileOrbGraphicsResolver(
+    resolver: (profileId: string, packId: string) =>
+      OrbThemeSettings | null,
+  ): void {
+    this.profileOrbGraphicsResolver = resolver;
+    this.publish();
+  }
+
   private resolveSessionOrb(): InstalledOrbPack | null {
     if (
       !this.profile ||
@@ -480,16 +492,25 @@ export class SessionController {
     const visibleCards = this.cards.filter((card) => card.expiresAt > now && this.current(card));
     const sessionOrbPack = this.resolveSessionOrb();
 
+    const personalGraphics = sessionOrbPack && this.profile
+      ? this.profileOrbGraphicsResolver?.(
+          this.profile.id,
+          sessionOrbPack.manifest.id,
+        ) ?? null
+      : null;
+
     const sessionOrbTheme = sessionOrbPack
       ? {
           ...sessionOrbPack.manifest.defaults,
-          quality: this.orbTheme.quality,
           ...(this.orbTheme.nebulaByPack
             ? { nebulaByPack: this.orbTheme.nebulaByPack }
             : {}),
           ...(this.orbTheme.nebulaStatesByPack
             ? { nebulaStatesByPack: this.orbTheme.nebulaStatesByPack }
             : {}),
+          ...(personalGraphics ?? {}),
+          quality: this.orbTheme.quality,
+          graphics: this.orbTheme.graphics,
         }
       : undefined;
 

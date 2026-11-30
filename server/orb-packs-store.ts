@@ -1,3 +1,8 @@
+import {
+  isOrbThemeSettings,
+  type OrbThemeSettings,
+} from '../shared/orb-themes.js';
+
 import type { DatabaseSync } from 'node:sqlite';
 
 import {
@@ -30,6 +35,15 @@ export class OrbPacksStore {
           REFERENCES profiles(id) ON DELETE CASCADE,
         pack_id TEXT NOT NULL
           REFERENCES orb_packs(id) ON DELETE CASCADE
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS profile_orb_graphics (
+        profile_id TEXT NOT NULL
+          REFERENCES profiles(id) ON DELETE CASCADE,
+        pack_id TEXT NOT NULL
+          REFERENCES orb_packs(id) ON DELETE CASCADE,
+        settings TEXT NOT NULL CHECK (json_valid(settings)),
+        PRIMARY KEY (profile_id, pack_id)
       ) STRICT;
 
       INSERT OR IGNORE INTO orb_pack_selection
@@ -235,6 +249,67 @@ export class OrbPacksStore {
       ON CONFLICT(profile_id) DO UPDATE SET
         pack_id = excluded.pack_id
     `).run(profileId, packId);
+  }
+
+  getProfileOrbGraphics(
+    profileId: string,
+    packId: string,
+  ): OrbThemeSettings | null {
+    const row = this.db.prepare(`
+      SELECT settings FROM profile_orb_graphics
+      WHERE profile_id = ? AND pack_id = ?
+    `).get(profileId, packId);
+
+    if (!row) return null;
+
+    try {
+      const settings = JSON.parse(String(row.settings));
+      return isOrbThemeSettings(settings) ? settings : null;
+    } catch {
+      return null;
+    }
+  }
+
+  setProfileOrbGraphics(
+    profileId: string,
+    packId: string,
+    settings: OrbThemeSettings | null,
+  ): void {
+    if (!this.db.prepare(
+      'SELECT id FROM profiles WHERE id = ?'
+    ).get(profileId)) {
+      throw new Error('Profil introuvable.');
+    }
+
+    const pack = this.get(packId);
+
+    if (!pack || !pack.enabled) {
+      throw new Error('Pack absent ou desactive.');
+    }
+
+    if (settings === null) {
+      this.db.prepare(`
+        DELETE FROM profile_orb_graphics
+        WHERE profile_id = ? AND pack_id = ?
+      `).run(profileId, packId);
+      return;
+    }
+
+    if (
+      !isOrbThemeSettings(settings) ||
+      settings.theme !== pack.manifest.baseTheme ||
+      !pack.manifest.modes.includes(settings.renderMode)
+    ) {
+      throw new Error('Reglages graphiques invalides.');
+    }
+
+    this.db.prepare(`
+      INSERT INTO profile_orb_graphics
+        (profile_id, pack_id, settings)
+      VALUES (?, ?, ?)
+      ON CONFLICT(profile_id, pack_id) DO UPDATE SET
+        settings = excluded.settings
+    `).run(profileId, packId, JSON.stringify(settings));
   }
 
   restoreOriginal(): void {

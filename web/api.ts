@@ -515,6 +515,30 @@ export const api = {
     }),
   installImageGeneration: () =>
     post<ImageGenerationStatus>('/api/admin/image-generation/install', {}),
+  profileOrbGraphics: (id: string, packId: string) =>
+    request<{
+      pack: InstalledOrbPack;
+      custom: boolean;
+      settings: OrbThemeSettings;
+    }>(
+      '/api/admin/profiles/' + encodeURIComponent(id) +
+      '/orb/' + encodeURIComponent(packId) + '/graphics',
+    ),
+
+  saveProfileOrbGraphics: (
+    id: string,
+    packId: string,
+    settings: OrbThemeSettings | null,
+  ) =>
+    request<{ ok: boolean }>(
+      '/api/admin/profiles/' + encodeURIComponent(id) +
+      '/orb/' + encodeURIComponent(packId) + '/graphics',
+      {
+        method: 'PUT',
+        body: JSON.stringify(settings),
+      },
+    ),
+
   profileOrb: (id: string) =>
     request<{
       packId: string | null;

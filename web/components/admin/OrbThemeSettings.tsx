@@ -1,3 +1,4 @@
+import type { InstalledOrbPack } from '../../../shared/orb-packs';
 import { LocalOrbQualitySettings } from '../orb-local-quality';
 import { OrbPacks } from './OrbPacks';
 import { useEffect, useState } from 'react';
@@ -33,11 +34,18 @@ import {
 export function OrbThemeSettings({
   state,
   run,
+  personal,
 }: {
-  state: MirrorState;
+  state?: MirrorState;
   run: RunAction;
+  personal?: {
+    pack: InstalledOrbPack;
+    settings: Settings;
+    save: (settings: Settings) => Promise<void>;
+    reset: () => Promise<void>;
+  };
 }) {
-  const saved = state.orbTheme ?? DEFAULT_ORB_THEME;
+  const saved = personal?.settings ?? state?.orbTheme ?? DEFAULT_ORB_THEME;
 
   const [settings, setSettings] = useState<Settings>(
     { ...saved },
@@ -78,7 +86,7 @@ export function OrbThemeSettings({
     }));
   }
 
-  const activePack = state.activeOrbPack;
+  const activePack = personal?.pack ?? state?.activeOrbPack;
   const nebulaId = activePack?.manifest.engine === 'model3d'
     ? activePack.manifest.id : null;
   const nebulaSettings = nebulaId ? resolveNebulaEffects(settings, nebulaId) : null;
@@ -113,6 +121,11 @@ export function OrbThemeSettings({
     JSON.stringify(settings) !== savedKey;
 
   const save = () => {
+    if (personal) {
+      void personal.save(settings);
+      return;
+    }
+
     void run(
       'Personnalisation de l’orbe enregistrée.',
       () => api.orbTheme(settings),
@@ -154,7 +167,11 @@ export function OrbThemeSettings({
     <>
     <Card>
       <CardHeader>
-        <CardTitle>Personnalisation de l’orbe</CardTitle>
+        <CardTitle>
+            {personal
+              ? 'Personnalisation de mon orbe'
+              : 'Personnalisation de l’orbe'}
+          </CardTitle>
         <CardDescription>
           Choisissez l’apparence de Cornelius
           et prévisualisez les animations.
@@ -181,7 +198,7 @@ export function OrbThemeSettings({
             presence="aware"
             orbTheme={settings}
             onGraphicsStats={setGraphicsStats}
-            orbPack={state.activeOrbPack}
+            orbPack={activePack}
           />
         </div>
 
@@ -260,10 +277,10 @@ export function OrbThemeSettings({
             Orbe installée
           </p>
           <p className="text-sm">
-            {state.activeOrbPack?.manifest.name ?? 'Cornelius original'}
+            {activePack?.manifest.name ?? 'Cornelius original'}
           </p>
           <p className="text-xs text-muted-foreground">
-            {state.activeOrbPack ? 'Pack personnalisé — restauration de l’original disponible' : 'Orbe intégrée — restauration permanente'}
+            {activePack ? 'Pack personnalisé — restauration de l’original disponible' : 'Orbe intégrée — restauration permanente'}
           </p>
         </div>
 
@@ -280,10 +297,10 @@ export function OrbThemeSettings({
               event.target.value as '2d' | '3d',
             )}
           >
-            <option value="2d">
+            <option value="2d" disabled={!!personal && !activePack?.manifest.modes.includes("2d")}>
               2D — Économique
             </option>
-            <option value="3d">
+            <option value="3d" disabled={!!personal && !activePack?.manifest.modes.includes("3d")}>
               3D — Relief léger
             </option>
           </select>
@@ -375,6 +392,7 @@ export function OrbThemeSettings({
           </div>
         </details>
 
+        {!personal && <>
         <LocalOrbQualitySettings />
         <label className="block space-y-2">
           <span>Qualité graphique</span>
@@ -482,6 +500,8 @@ export function OrbThemeSettings({
           </p>
           </div>
         </details>
+
+        </>}
 
         {nebulaId && nebulaSettings && (
           <details data-orb-settings-section="effects" className="rounded-lg border p-3">
@@ -601,11 +621,17 @@ export function OrbThemeSettings({
 
           <Button
             variant="outline"
-            onClick={() => setSettings({
+            onClick={() => {
+              if (personal) {
+                void personal.reset();
+                return;
+              }
+              setSettings({
               ...DEFAULT_ORB_THEME,
               ...(settings.nebulaByPack ? { nebulaByPack: settings.nebulaByPack } : {}),
               ...(settings.nebulaStatesByPack ? { nebulaStatesByPack: settings.nebulaStatesByPack } : {}),
-            })}
+            });
+            }}
           >
             Réinitialiser
           </Button>
@@ -613,7 +639,7 @@ export function OrbThemeSettings({
 
       </CardContent>
     </Card>
-    <OrbPacks settings={saved} />
+    {!personal && <OrbPacks settings={saved} />}
     </>
   );
 }

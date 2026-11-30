@@ -1582,6 +1582,75 @@ export async function createApp(
 
   registerMemory(app, memory, controller, requireAdmin, eraser);
 
+  app.get<{ Params: { id: string; packId: string } }>(
+    '/api/admin/profiles/:id/orb/:packId/graphics',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const { id, packId } = request.params;
+      const pack = orbPacks.get(packId);
+
+      if (!profiles.get(id) || !pack?.enabled)
+        return reply.code(404).send({
+          error: 'Profil ou orbe introuvable.'
+        });
+
+      const personal = orbPacks.getProfileOrbGraphics(id, packId);
+      const global = controller.snapshot().state.orbTheme;
+      const defaults = pack.manifest.defaults;
+
+      return {
+        pack,
+        custom: personal !== null,
+        settings: personal ?? {
+          ...defaults,
+          ...(global?.nebulaByPack
+            ? { nebulaByPack: global.nebulaByPack }
+            : {}),
+          ...(global?.nebulaStatesByPack
+            ? { nebulaStatesByPack: global.nebulaStatesByPack }
+            : {}),
+        },
+      };
+    },
+  );
+
+  app.put<{
+    Params: { id: string; packId: string };
+    Body: unknown;
+  }>(
+    '/api/admin/profiles/:id/orb/:packId/graphics',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const { id, packId } = request.params;
+      const pack = orbPacks.get(packId);
+
+      if (!profiles.get(id) || !pack?.enabled)
+        return reply.code(404).send({
+          error: 'Profil ou orbe introuvable.'
+        });
+
+      const body = request.body;
+
+      if (body !== null && !isOrbThemeSettings(body))
+        return reply.code(400).send({
+          error: 'Reglages graphiques invalides.'
+        });
+
+      try {
+        orbPacks.setProfileOrbGraphics(id, packId, body);
+      } catch {
+        return reply.code(400).send({
+          error: 'Reglages graphiques incompatibles.'
+        });
+      }
+
+      controller.publish();
+
+      return { ok: true };
+    },
+  );
+
+
   app.get<{ Params: { id: string } }>(
     '/api/admin/profiles/:id/orb',
     { preHandler: requireAdmin },
@@ -2227,6 +2296,11 @@ export async function createApp(
 
   controller.setProfileOrbResolver(
     profileId => orbPacks.getProfileOrb(profileId),
+  );
+
+  controller.setProfileOrbGraphicsResolver(
+    (profileId, packId) =>
+      orbPacks.getProfileOrbGraphics(profileId, packId),
   );
 
   syncActiveOrbPack();

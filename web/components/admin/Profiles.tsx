@@ -1,3 +1,5 @@
+import { OrbThemeSettings } from './OrbThemeSettings';
+import type { OrbThemeSettings as GraphicsSettings } from '../../../shared/orb-themes';
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { CircleAlert, Plus, ScanFace, UserRound } from 'lucide-react';
 import type { Profile } from '../../../shared/types';
@@ -436,6 +438,7 @@ function ProfileOrbSettings({
   const [selected, setSelected] = useState('');
   const [saved, setSaved] = useState('');
   const [ready, setReady] = useState(false);
+  const [customizing, setCustomizing] = useState(false);
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -483,7 +486,10 @@ function ProfileOrbSettings({
         className="w-full rounded-md border bg-background p-2 text-sm"
         value={selected}
         disabled={!ready}
-        onChange={event => setSelected(event.target.value)}
+        onChange={event => {
+          setCustomizing(false);
+          setSelected(event.target.value);
+        }}
       >
         <option value="">Orbe generale du foyer</option>
 
@@ -523,6 +529,105 @@ function ProfileOrbSettings({
       >
         Enregistrer l'orbe
       </Button>
+
+      {ready && saved && selected === saved &&
+        packs.some(pack => pack.manifest.id === saved) && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setCustomizing(value => !value)}
+          >
+            {customizing
+              ? 'Fermer la personnalisation'
+              : 'Personnaliser mon orbe'}
+          </Button>
+        )}
+
+      {customizing && saved && saved === selected && (
+        <PersonalOrbEditor
+          key={profile.id + ':' + saved}
+          profileId={profile.id}
+          packId={saved}
+          run={run}
+        />
+      )}
     </div>
+  );
+}
+
+
+function PersonalOrbEditor({
+  profileId,
+  packId,
+  run,
+}: {
+  profileId: string;
+  packId: string;
+  run: RunAction;
+}) {
+  type View = Awaited<ReturnType<typeof api.profileOrbGraphics>>;
+
+  const [view, setView] = useState<View | null>(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+
+    api.profileOrbGraphics(profileId, packId)
+      .then(result => {
+        if (current) setView(result);
+      })
+      .catch(() => {
+        if (current) setError(true);
+      });
+
+    return () => { current = false; };
+  }, [profileId, packId]);
+
+  async function save(settings: GraphicsSettings | null) {
+    await run(
+      settings
+        ? 'Reglages personnels enregistres.'
+        : 'Reglages personnels reinitialises.',
+      async () => {
+        await api.saveProfileOrbGraphics(
+          profileId,
+          packId,
+          settings,
+        );
+
+        setView(
+          await api.profileOrbGraphics(profileId, packId),
+        );
+      },
+    );
+  }
+
+  if (error) {
+    return (
+      <p className="text-sm text-destructive">
+        Impossible de charger les reglages personnels.
+      </p>
+    );
+  }
+
+  if (!view) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Chargement des reglages personnels...
+      </p>
+    );
+  }
+
+  return (
+    <OrbThemeSettings
+      run={run}
+      personal={{
+        pack: view.pack,
+        settings: view.settings,
+        save: settings => save(settings),
+        reset: () => save(null),
+      }}
+    />
   );
 }
