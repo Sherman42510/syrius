@@ -1,3 +1,7 @@
+import { OrbPacksStore } from '../server/orb-packs-store.js';
+import { DEFAULT_ORB_PACK_EFFECTS } from '../shared/orb-packs.js';
+import { DEFAULT_ORB_THEME } from '../shared/orb-themes.js';
+
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import type { ImageCard, LunaCardRequest, PerceptionObservation, Scope } from '../shared/types.js';
@@ -1917,4 +1921,209 @@ test('un diagnostic d’admission disparaît avec sa cause', (t) => {
   f.advance(1000);
   assert.equal(f.transport.opened.length, 0);
   assert.equal(f.state().diagnostic, null);
+});
+
+
+function orbProfileFixture(t: TestContext) {
+  const f = fixture(t);
+  const store = new OrbPacksStore(f.db);
+
+  function install(id: string) {
+    return store.install({
+      formatVersion: 1,
+      id,
+      name: id,
+      version: '1.0.0',
+      engine: 'builtin',
+      baseTheme: 'energy',
+      modes: ['2d', '3d'],
+      defaults: {
+        ...DEFAULT_ORB_THEME,
+        theme: 'energy',
+      },
+      effects: {
+        ...DEFAULT_ORB_PACK_EFFECTS,
+      },
+    });
+  }
+
+  const household = install('orb-household');
+  const alicePack = install('orb-alice');
+  const bobPack = install('orb-bob');
+
+  store.activate(household.manifest.id);
+
+  store.setProfileOrb(
+    f.alice.id,
+    alicePack.manifest.id,
+  );
+
+  store.setProfileOrb(
+    f.bob.id,
+    bobPack.manifest.id,
+  );
+
+  f.controller.setActiveOrbPack(household);
+
+  f.controller.setProfileOrbResolver(
+    id => store.getProfileOrb(id),
+  );
+
+  f.controller.setProfileOrbGraphicsResolver(
+    (id, packId) =>
+      store.getProfileOrbGraphics(id, packId),
+  );
+
+  return { ...f, store, household, alicePack, bobPack };
+}
+
+test('Orbes personnelles : foyer au repos', t => {
+  const f = orbProfileFixture(t);
+
+  assert.equal(f.state().session.phase, 'idle');
+  assert.equal(f.state().sessionOrbPack, null);
+  assert.equal(
+    f.state().activeOrbPack?.manifest.id,
+    'orb-household',
+  );
+});
+
+test('Orbes personnelles : Alice pendant la conversation', t => {
+  const f = orbProfileFixture(t);
+
+  f.engage([f.alice.id]);
+  f.ready();
+
+  assert.equal(
+    f.state().sessionOrbPack?.manifest.id,
+    'orb-alice',
+  );
+
+  assert.equal(
+    f.state().activeOrbPack?.manifest.id,
+    'orb-household',
+  );
+
+  assert.equal(f.transport.opened.length, 1);
+});
+
+test('Orbes personnelles : Bob pendant la conversation', t => {
+  const f = orbProfileFixture(t);
+
+  f.engage([f.bob.id]);
+  f.ready();
+
+  assert.equal(
+    f.state().sessionOrbPack?.manifest.id,
+    'orb-bob',
+  );
+});
+
+test('Orbes personnelles : visiteur anonyme', t => {
+  const f = orbProfileFixture(t);
+
+  f.engage([null]);
+  f.ready();
+
+  assert.equal(f.state().sessionOrbPack, null);
+  assert.equal(
+    f.state().activeOrbPack?.manifest.id,
+    'orb-household',
+  );
+});
+
+test('Orbes personnelles : changement explicite de profil', t => {
+  const f = orbProfileFixture(t);
+
+  f.engage([f.alice.id]);
+  f.ready();
+
+  f.observe({
+    people: [
+      { trackId: 'alice', profileId: f.alice.id },
+      { trackId: 'bob', profileId: f.bob.id },
+    ],
+  });
+
+  f.controller.command({
+    type: 'select_profile',
+    profileId: f.bob.id,
+  });
+
+  assert.equal(f.state().activeProfile?.id, f.bob.id);
+
+  assert.equal(
+    f.state().sessionOrbPack?.manifest.id,
+    'orb-bob',
+  );
+});
+
+test('Orbes personnelles : pack desactive', t => {
+  const f = orbProfileFixture(t);
+
+  f.engage([f.alice.id]);
+  f.ready();
+
+  f.store.setEnabled('orb-alice', false);
+
+  assert.equal(f.state().sessionOrbPack, null);
+
+  assert.equal(
+    f.state().activeOrbPack?.manifest.id,
+    'orb-household',
+  );
+});
+
+test('Orbes personnelles : isolation graphique du foyer', t => {
+  const f = orbProfileFixture(t);
+
+  const globalBefore = f.state().orbTheme;
+
+  f.store.setProfileOrbGraphics(
+    f.alice.id,
+    'orb-alice',
+    {
+      ...f.alicePack.manifest.defaults,
+      primaryColor: '#ff0000',
+      brightness: 45,
+      speed: 150,
+      dynamicColors: false,
+    },
+  );
+
+  f.engage([f.alice.id]);
+  f.ready();
+
+  const personal = f.state().sessionOrbTheme;
+
+  assert.equal(personal?.primaryColor, '#ff0000');
+  assert.equal(personal?.brightness, 45);
+  assert.equal(personal?.speed, 150);
+
+  assert.deepEqual(f.state().orbTheme, globalBefore);
+  assert.equal(f.store.activeId(), 'orb-household');
+});
+
+test('Orbes personnelles : retour au foyer apres fermeture', t => {
+  const f = orbProfileFixture(t);
+
+  f.engage([f.alice.id]);
+  f.ready();
+
+  assert.equal(
+    f.state().sessionOrbPack?.manifest.id,
+    'orb-alice',
+  );
+
+  f.controller.command({ type: 'stop' });
+  f.acknowledgeClose();
+
+  assert.equal(f.state().session.phase, 'idle');
+  assert.equal(f.state().sessionOrbPack, null);
+  assert.equal(f.state().sessionOrbTheme, undefined);
+
+  assert.equal(
+    f.state().activeOrbPack?.manifest.id,
+    'orb-household',
+  );
 });

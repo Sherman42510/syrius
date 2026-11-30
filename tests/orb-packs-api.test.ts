@@ -268,3 +268,73 @@ test('Orb Packs : parcours complet API GLB', async t => {
 
   assert.equal(missing.statusCode, 404);
 });
+
+
+test('Orbes personnelles : authentification API', async t => {
+  const { app } = await createApp(
+    {
+      databasePath: ':memory:',
+      openaiKey: 'test-key',
+      perceptionToken: 'p'.repeat(40),
+      imageGenerationToken: 'i'.repeat(40),
+      adminPassword: password,
+      origins: [origin],
+      secureCookies: false,
+    },
+    { timers: false },
+  );
+
+  await app.ready();
+  t.after(async () => { await app.close(); });
+
+  const base = '/api/admin/profiles/profile-test/orb';
+
+  for (const url of [
+    base,
+    base + '/orb-test/graphics',
+  ]) {
+    const read = await app.inject({
+      method: 'GET',
+      url,
+    });
+
+    assert.equal(read.statusCode, 401);
+
+    const write = await app.inject({
+      method: 'PUT',
+      url,
+      headers: { origin },
+      payload: { packId: null },
+    });
+
+    assert.equal(write.statusCode, 401);
+  }
+
+  const login = await app.inject({
+    method: 'POST',
+    url: '/api/login',
+    headers: { origin },
+    payload: { password },
+  });
+
+  assert.equal(login.statusCode, 200);
+
+  const session = login.cookies.find(
+    cookie => cookie.name === 'cornelius_admin',
+  );
+
+  assert.ok(session);
+
+  const headers = {
+    origin,
+    cookie: session.name + '=' + session.value,
+  };
+
+  const missing = await app.inject({
+    method: 'GET',
+    url: base,
+    headers,
+  });
+
+  assert.equal(missing.statusCode, 404);
+});
