@@ -1315,27 +1315,9 @@ export class LiveTransport implements SessionTransport {
       }
       if (name === 'memory__remember' && this.memory) {
         this.beginTool(active, delegation);
-        this.sendItem(
-          active,
-          item.call_id,
-          (() => {
-          const result = this.memory!.remember(active.scope, args);
-
-          this.logs?.write(
-            result.status === 'succeeded' ? 'info' : 'warn',
-            'memory',
-            'Execution outil memoire',
-            {
-              tool: 'memory__remember',
-              status: result.status,
-              interactionId: active.scope.interactionId,
-            },
-          );
-
-          return result;
-        })(),
+        void this.runMemoryRemember(
+          active, delegation, item.call_id, args,
         );
-        this.finishTool(active, delegation);
         return;
       }
       if (name === 'memory__forget' && this.memory) {
@@ -1775,6 +1757,39 @@ export class LiveTransport implements SessionTransport {
     this.sendItem(active, callId, tool);
     this.finishTool(active, delegation);
   }
+  private async runMemoryRemember(
+    active: ActiveSession,
+    delegation: string,
+    callId: string,
+    args: unknown,
+  ) {
+    let result: ToolResult;
+
+    try {
+      result = await this.memory!.rememberWhenReady(
+        { ...active.scope },
+        args,
+        active.abort.signal,
+      );
+    } catch {
+      result = toolFailure('Memoire personnelle indisponible.');
+    }
+
+    this.logs?.write(
+      result.status === 'succeeded' ? 'info' : 'warn',
+      'memory',
+      'Execution outil memoire',
+      {
+        tool: 'memory__remember',
+        status: result.status,
+        interactionId: active.scope.interactionId,
+      },
+    );
+
+    this.sendItem(active, callId, result);
+    this.finishTool(active, delegation);
+  }
+
   private async runHomeAssistant(
     active: ActiveSession,
     delegation: string,

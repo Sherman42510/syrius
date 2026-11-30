@@ -1344,3 +1344,79 @@ test('voice memory: successful command cannot be reused', async (t) => {
 
   assert.equal(f.repository.list(f.alice.id).length, 1);
 });
+
+test('voice memory: waits for delayed fragmented transcription', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(700);
+
+  const pending = f.memory.rememberWhenReady(
+    f.scope,
+    {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    },
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+
+  f.input('fragment-1', 'Retiens ', 100, 200);
+  f.input('fragment-2', 'que mon nombre ', 200, 400);
+  f.input('fragment-3', 'est 7429.', 400, 600);
+
+  f.advance(100);
+
+  const result = await pending;
+
+  assert.equal(result.status, 'succeeded');
+  assert.equal(f.repository.list(f.alice.id)[0]!.fact, '7429');
+});
+
+test('voice memory: pending storage cancelled by abort', async (t) => {
+  const f = await liveFixture(t);
+  const abort = new AbortController();
+
+  f.advance(700);
+
+  const pending = f.memory.rememberWhenReady(
+    f.scope,
+    {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    },
+    abort.signal,
+  );
+
+  abort.abort();
+
+  f.input('late', 'Retiens mon nombre 7429.', 100, 600);
+  f.advance(100);
+
+  assert.equal((await pending).status, 'failed');
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: pending storage cancelled by ambiguous presence', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(700);
+
+  const pending = f.memory.rememberWhenReady(
+    f.scope,
+    {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    },
+  );
+
+  f.advance(100, [f.alice.id, f.bob.id]);
+
+  assert.equal((await pending).status, 'failed');
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});

@@ -895,6 +895,40 @@ export class PersonalMemory {
     return toolFailure(message);
   }
 
+  async rememberWhenReady(
+    scope: Scope,
+    args: unknown,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    const deadline = Date.now() + 2000;
+    const initialIdentity = this.identity(scope);
+
+    while (true) {
+      this.tick();
+
+      const identity = this.identity(scope);
+
+      if (
+        signal?.aborted ||
+        this.disposed ||
+        !initialIdentity ||
+        !identity ||
+        !same(initialIdentity, identity)
+      )
+        return toolFailure('Memoire personnelle indisponible.');
+
+      if (
+        this.explicitMemoryIntent(scope, identity, 'remember') ||
+        Date.now() >= deadline
+      )
+        return this.remember(scope, args);
+
+      await new Promise<void>(
+        (resolve) => setTimeout(resolve, 100),
+      );
+    }
+  }
+
   remember(scope: Scope, args: unknown): ToolResult {
     const identity = this.identity(scope);
 
