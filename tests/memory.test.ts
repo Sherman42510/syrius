@@ -1225,3 +1225,122 @@ test('voice memory: explicit permanent storage is allowed', async (t) => {
 
   assert.equal(f.repository.list(f.alice.id)[0]!.scope, 'durable');
 });
+
+test('voice memory: invented fact is rejected', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(600);
+  f.input('remember', 'Retiens mon nombre 7429.', 100, 500);
+  f.advance(100);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '1234',
+      durationMs: null,
+      permanent: false,
+    }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: mismatched duration is rejected', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(600);
+  f.input(
+    'duration',
+    'Retiens mon nombre 7429 pendant trois jours.',
+    100,
+    500,
+  );
+  f.advance(100);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: 86400000 * 30,
+      permanent: false,
+    }).status,
+    'failed',
+  );
+});
+
+test('voice memory: spoken fixed duration is accepted', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(600);
+  f.input(
+    'duration',
+    'Retiens mon nombre 7429 pendant trois jours.',
+    100,
+    500,
+  );
+  f.advance(100);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: 86400000 * 3,
+      permanent: false,
+    }).status,
+    'succeeded',
+  );
+
+  assert.equal(f.repository.list(f.alice.id)[0]!.scope, 'temporary');
+});
+
+test('voice memory: another personal memory cannot be deleted', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const other = f.repository.rememberExplicit(
+    f.alice.id, 'couleur', 'bleu',
+  );
+
+  f.advance(100);
+  f.advance(600);
+  f.input('forget', 'Oublie mon nombre.', 200, 600);
+  f.advance(100);
+
+  assert.equal(
+    f.memory.forget(f.scope, { memoryId: other.id }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 2);
+});
+
+test('voice memory: successful command cannot be reused', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(600);
+  f.input('remember', 'Retiens mon nombre 7429.', 100, 500);
+  f.advance(100);
+
+  const args = {
+    topic: 'nombre',
+    fact: '7429',
+    durationMs: null,
+    permanent: false,
+  };
+
+  assert.equal(
+    f.memory.remember(f.scope, args).status,
+    'succeeded',
+  );
+
+  assert.equal(
+    f.memory.remember(f.scope, args).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});

@@ -67,6 +67,7 @@ export class PersonalMemory {
   private unsubscribers: (() => void)[] = [];
   private disposed = false;
   private lastPurge = 0;
+  private lastExplicitMemoryAction = -Infinity;
   private extractionBlockedProfiles = new Set<string>();
 
   private pendingForgetAll: {
@@ -130,6 +131,7 @@ export class PersonalMemory {
     return policy?.enabled ? { profileId, version: policy.version } : null;
   }
   open(scope: Scope) {
+    this.lastExplicitMemoryAction = -Infinity;
     this.extractionBlockedProfiles.clear();
     this.pendingForgetAll = null;
     if (this.disposed) return;
@@ -643,7 +645,10 @@ export class PersonalMemory {
     const text = this.verifiedUserCommand(
       scope,
       identity,
-      this.now() - 30_000,
+      Math.max(
+        this.now() - 30_000,
+        this.lastExplicitMemoryAction,
+      ),
     );
 
     if (!text) return null;
@@ -675,6 +680,52 @@ export class PersonalMemory {
       return null;
 
     return command;
+  }
+
+  private memoryCommandText(value: string): string {
+    return normalize(value)
+      .replace(/[^a-z0-9 ]/gu, ' ')
+      .replace(/ +/gu, ' ')
+      .trim();
+  }
+
+  private commandContains(command: string, value: string): boolean {
+    const target = this.memoryCommandText(value);
+    return !!target && (` ${command} `).includes(` ${target} `);
+  }
+
+  private spokenMemoryDuration(command: string): number | null {
+    const numbers: Record<string, number> = {
+      un: 1, une: 1, deux: 2, trois: 3, quatre: 4,
+      cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9,
+      dix: 10, onze: 11, douze: 12, treize: 13,
+      quatorze: 14, quinze: 15, seize: 16,
+      vingt: 20, trente: 30,
+    };
+
+    const match = command.match(
+      /\b(?:pendant|pour|durant) (\d+|[a-z]+) (minutes?|heures?|jours?|semaines?)\b/u,
+    );
+
+    if (!match) return null;
+
+    const amount = /^\d+$/u.test(match[1]!)
+      ? Number(match[1])
+      : numbers[match[1]!];
+
+    if (!amount || !Number.isSafeInteger(amount) || amount <= 0)
+      return null;
+
+    const unit = match[2]!;
+
+    const multiplier = unit.startsWith('minute') ? 60_000
+      : unit.startsWith('heure') ? 3_600_000
+      : unit.startsWith('jour') ? 86_400_000
+      : 604_800_000;
+
+    const duration = amount * multiplier;
+
+    return Number.isSafeInteger(duration) ? duration : null;
   }
 
   confirmForgetAll(scope: Scope, args: unknown): ToolResult {
@@ -771,9 +822,28 @@ export class PersonalMemory {
 
     this.tick();
 
-    if (!this.explicitMemoryIntent(scope, identity, 'forget'))
+    const command = this.explicitMemoryIntent(
+      scope, identity, 'forget',
+    );
+
+    if (!command)
       return toolFailure(
         'Demande vocale explicite de suppression non verifiee.',
+      );
+
+    const memories = this.repository.list(identity.profileId);
+
+    const exact = memories.filter(
+      (item) => this.commandContains(command, item.fact),
+    );
+
+    const candidates = exact.length ? exact : memories.filter(
+      (item) => this.commandContains(command, item.topic),
+    );
+
+    if (candidates.length !== 1 || candidates[0]!.id !== memory.id)
+      return toolFailure(
+        'Souvenir cible ambigu ou non confirme. Precisez son contenu.',
       );
 
     try {
@@ -787,6 +857,7 @@ export class PersonalMemory {
     }
 
     // Neutraliser les anciennes transcriptions et extractions.
+    this.lastExplicitMemoryAction = this.now();
     this.extractionBlockedProfiles.add(identity.profileId);
     this.invalidate(identity.profileId);
 
@@ -847,6 +918,26 @@ export class PersonalMemory {
         'Memorisation permanente non explicitement demandee.',
       );
 
+    if (!this.commandContains(command, input.fact))
+      return toolFailure(
+        'Contenu a memoriser non retrouve dans la demande vocale.',
+      );
+
+    const spokenDuration = this.spokenMemoryDuration(command);
+
+    if (input.durationMs !== spokenDuration)
+      return toolFailure(
+        'Duree de memorisation non confirmee par la demande vocale.',
+      );
+
+    if (
+      spokenDuration === null &&
+      /\b(pendant|durant|jusqu|minutes?|heures?|jours?|semaines?|mois|annees?)\b/u.test(command)
+    )
+      return toolFailure(
+        'Duree non reconnue. Precisez une duree en minutes, heures, jours ou semaines.',
+      );
+
     try {
       const memory = this.repository.rememberExplicit(
         identity.profileId,
@@ -856,6 +947,7 @@ export class PersonalMemory {
         input.permanent,
       );
 
+      this.lastExplicitMemoryAction = this.now();
       this.invalidate(identity.profileId);
 
       return toolResult(
