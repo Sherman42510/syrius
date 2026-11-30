@@ -25,6 +25,13 @@ export class OrbPacksStore {
           ON DELETE SET NULL
       ) STRICT;
 
+      CREATE TABLE IF NOT EXISTS profile_orb_preferences (
+        profile_id TEXT PRIMARY KEY
+          REFERENCES profiles(id) ON DELETE CASCADE,
+        pack_id TEXT NOT NULL
+          REFERENCES orb_packs(id) ON DELETE CASCADE
+      ) STRICT;
+
       INSERT OR IGNORE INTO orb_pack_selection
         (id, pack_id)
       VALUES (1, NULL);
@@ -184,6 +191,50 @@ export class OrbPacksStore {
       DELETE FROM orb_packs
       WHERE id = ?
     `).run(id);
+  }
+
+  getProfileOrbId(profileId: string): string | null {
+    const row = this.db.prepare(
+      'SELECT pack_id FROM profile_orb_preferences WHERE profile_id = ?'
+    ).get(profileId);
+
+    return typeof row?.pack_id === 'string'
+      ? row.pack_id
+      : null;
+  }
+
+  getProfileOrb(profileId: string): InstalledOrbPack | null {
+    const id = this.getProfileOrbId(profileId);
+    const pack = id ? this.get(id) : null;
+    return pack?.enabled ? pack : null;
+  }
+
+  setProfileOrb(profileId: string, packId: string | null): void {
+    if (!this.db.prepare(
+      'SELECT id FROM profiles WHERE id = ?'
+    ).get(profileId)) {
+      throw new Error('Profil introuvable.');
+    }
+
+    if (packId === null) {
+      this.db.prepare(
+        'DELETE FROM profile_orb_preferences WHERE profile_id = ?'
+      ).run(profileId);
+      return;
+    }
+
+    const pack = this.get(packId);
+
+    if (!pack || !pack.enabled) {
+      throw new Error('Pack absent ou desactive.');
+    }
+
+    this.db.prepare(`
+      INSERT INTO profile_orb_preferences (profile_id, pack_id)
+      VALUES (?, ?)
+      ON CONFLICT(profile_id) DO UPDATE SET
+        pack_id = excluded.pack_id
+    `).run(profileId, packId);
   }
 
   restoreOriginal(): void {

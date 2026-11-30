@@ -17,6 +17,16 @@ import {
 function setup() {
   const db = new DatabaseSync(':memory:');
 
+  db.exec('PRAGMA foreign_keys = ON;');
+
+  db.exec(`
+    CREATE TABLE profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    ) STRICT;
+  `);
+
   return {
     db,
     store: new OrbPacksStore(db),
@@ -190,6 +200,157 @@ test('Preferences conservees entre instances', () => {
   assert.equal(
     reopened.activeId(),
     'syrius-plasma-hd',
+  );
+
+  db.close();
+});
+
+
+function createOrbProfile(
+  db: DatabaseSync,
+  id = 'profile-test',
+) {
+  db.prepare(
+    'INSERT INTO profiles (id, name, created_at) VALUES (?, ?, ?)'
+  ).run(id, id, Date.now());
+}
+
+test('Orbe personnelle sans modifier le foyer', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  store.install(manifest());
+  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
+
+  assert.equal(store.activeId(), null);
+  assert.equal(
+    store.getProfileOrb('profile-test')?.manifest.id,
+    'syrius-plasma-hd',
+  );
+
+  db.close();
+});
+
+test('Orbes independantes entre profils', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db, 'profile-a');
+  createOrbProfile(db, 'profile-b');
+
+  store.install(manifest());
+  store.install({
+    ...manifest(),
+    id: 'syrius-lotus-test',
+  });
+
+  store.setProfileOrb('profile-a', 'syrius-plasma-hd');
+  store.setProfileOrb('profile-b', 'syrius-lotus-test');
+
+  assert.equal(
+    store.getProfileOrbId('profile-a'),
+    'syrius-plasma-hd',
+  );
+
+  assert.equal(
+    store.getProfileOrbId('profile-b'),
+    'syrius-lotus-test',
+  );
+
+  assert.equal(store.activeId(), null);
+
+  db.close();
+});
+
+test('Preference personnelle conservee entre instances', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  store.install(manifest());
+  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
+
+  const reopened = new OrbPacksStore(db);
+
+  assert.equal(
+    reopened.getProfileOrbId('profile-test'),
+    'syrius-plasma-hd',
+  );
+
+  db.close();
+});
+
+test('Retour a lorbe generale du foyer', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  store.install(manifest());
+  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
+  store.setProfileOrb('profile-test', null);
+
+  assert.equal(store.getProfileOrbId('profile-test'), null);
+  assert.equal(store.getProfileOrb('profile-test'), null);
+
+  db.close();
+});
+
+test('Orbe personnelle desactivee ou supprimee', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  store.install(manifest());
+  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
+
+  store.setEnabled('syrius-plasma-hd', false);
+
+  assert.equal(store.getProfileOrb('profile-test'), null);
+
+  store.remove('syrius-plasma-hd');
+
+  assert.equal(store.getProfileOrbId('profile-test'), null);
+
+  db.close();
+});
+
+test('Suppression automatique des preferences du profil', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  store.install(manifest());
+  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
+
+  db.prepare(
+    'DELETE FROM profiles WHERE id = ?'
+  ).run('profile-test');
+
+  assert.equal(store.getProfileOrbId('profile-test'), null);
+  assert.equal(store.list().length, 1);
+
+  db.close();
+});
+
+test('Selection personnelle invalide refusee', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  store.install(manifest());
+
+  assert.throws(() =>
+    store.setProfileOrb('profil-inconnu', 'syrius-plasma-hd')
+  );
+
+  assert.throws(() =>
+    store.setProfileOrb('profile-test', 'pack-inconnu')
+  );
+
+  store.setEnabled('syrius-plasma-hd', false);
+
+  assert.throws(() =>
+    store.setProfileOrb('profile-test', 'syrius-plasma-hd')
   );
 
   db.close();

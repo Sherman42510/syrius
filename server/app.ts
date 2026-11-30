@@ -1581,6 +1581,67 @@ export async function createApp(
   );
 
   registerMemory(app, memory, controller, requireAdmin, eraser);
+
+  app.get<{ Params: { id: string } }>(
+    '/api/admin/profiles/:id/orb',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const id = request.params.id;
+
+      if (!profiles.get(id))
+        return reply.code(404).send({
+          error: 'Profil introuvable.'
+        });
+
+      return {
+        packId: orbPacks.getProfileOrbId(id),
+        packs: orbPacks.list().filter(pack => pack.enabled),
+      };
+    },
+  );
+
+  app.put<{
+    Params: { id: string };
+    Body: { packId: string | null };
+  }>(
+    '/api/admin/profiles/:id/orb',
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const id = request.params.id;
+
+      if (!profiles.get(id))
+        return reply.code(404).send({
+          error: 'Profil introuvable.'
+        });
+
+      const body = request.body;
+
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Object.keys(body).length !== 1 ||
+        (body.packId !== null && !isOrbPackId(body.packId))
+      )
+        return reply.code(400).send({
+          error: 'Selection orbe invalide.'
+        });
+
+      try {
+        orbPacks.setProfileOrb(id, body.packId);
+      } catch {
+        return reply.code(400).send({
+          error: 'Pack absent ou desactive.'
+        });
+      }
+
+      controller.publish();
+
+      return {
+        packId: orbPacks.getProfileOrbId(id),
+      };
+    },
+  );
+
   app.get('/api/admin/profiles', { preHandler: requireAdmin }, async () => profiles.list());
   app.post('/api/admin/profiles', { preHandler: requireAdmin }, async (request, reply) => {
     if (!newProfileSchema(request.body))
