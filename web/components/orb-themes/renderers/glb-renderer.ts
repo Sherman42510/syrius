@@ -102,6 +102,10 @@ export function createGlbOrbRenderer(
   let disposed = false;
 
   let model: Object3D | null = null;
+  let hat: Object3D | undefined;
+  let pompon: Object3D | undefined;
+  let accessorySpeech = 0;
+  let accessoryTime = 0;
   let mixer: AnimationMixer | null = null;
   let nebula: ReturnType<typeof createNebulaEffects> = null;
 
@@ -142,6 +146,8 @@ export function createGlbOrbRenderer(
       }
 
       model = gltf.scene;
+      hat = model.getObjectByName('SyriusAccessoryHat');
+      pompon = model.getObjectByName('SyriusAccessoryPompon');
 
       model.updateMatrixWorld(true);
 
@@ -271,6 +277,27 @@ export function createGlbOrbRenderer(
       backLight.intensity =
         brightness * 1.5;
 
+      // Optional, named accessory nodes. Other GLBs remain unchanged.
+      if (hat || pompon) {
+        const dt = Math.max(0, Math.min(0.1, frame.delta));
+        accessoryTime += frame.reducedMotion ? 0 : dt;
+        const speaking = Math.max(0, Math.min(1, frame.speaking));
+        const voice = Math.max(0, Math.min(1, frame.speech));
+        accessorySpeech += (voice * speaking - accessorySpeech) * (1 - Math.exp(-dt * 12));
+        const t = accessoryTime;
+        const listen = Math.max(0, Math.min(1, frame.listening));
+        const think = Math.max(0, Math.min(1, frame.thinking));
+        const bounce = accessorySpeech * Math.sin(t * 15);
+        if (hat) {
+          hat.rotation.z = motion * (0.025 * Math.sin(t * 1.8) - 0.045 * listen + 0.10 * bounce);
+          hat.rotation.x = motion * 0.045 * accessorySpeech * Math.sin(t * 11);
+        }
+        if (pompon) {
+          pompon.rotation.z = motion * (0.05 * Math.sin(t * 2.4) + 0.08 * think * Math.sin(t * 5));
+          pompon.position.y = 0.24 + motion * (0.018 * Math.sin(t * 2.4) + 0.035 * think * Math.sin(t * 5) + 0.09 * accessorySpeech * Math.sin(t * 15 - 0.9));
+          pompon.position.x = 0.83 + motion * 0.035 * accessorySpeech * Math.cos(t * 15 - 0.9);
+        }
+      }
       nebula?.update(frame);
       if (mixer && !frame.reducedMotion) {
         mixer.update(
