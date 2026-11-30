@@ -1333,6 +1333,28 @@ export class LiveTransport implements SessionTransport {
         this.finishTool(active, delegation);
         return;
       }
+      if (name === 'memory__forget_all_request' && this.memory) {
+        this.beginTool(active, delegation);
+        this.sendItem(
+          active,
+          item.call_id,
+          this.memory.requestForgetAll(active.scope),
+        );
+        this.finishTool(active, delegation);
+        return;
+      }
+
+      if (name === 'memory__forget_all_confirm' && this.memory) {
+        this.beginTool(active, delegation);
+        this.sendItem(
+          active,
+          item.call_id,
+          this.memory.confirmForgetAll(active.scope, args),
+        );
+        this.finishTool(active, delegation);
+        return;
+      }
+
       if (name === 'memory__recall' && this.memory) {
         this.beginTool(active, delegation);
         this.sendItem(active, item.call_id, this.memory.recall(active.scope, args));

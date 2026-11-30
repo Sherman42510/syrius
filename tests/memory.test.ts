@@ -733,3 +733,347 @@ test('le résultat d’une extraction sans fait utile est lisible dans l’admin
     '1 changement enregistré.',
   );
 });
+
+test('voice memory: immediate personal storage', async (t) => {
+  const f = await liveFixture(t);
+
+  const result = f.memory.remember(f.scope, {
+    topic: 'nombre',
+    fact: '7429',
+    durationMs: null,
+    permanent: false,
+  });
+
+  assert.equal(result.status, 'succeeded');
+  assert.equal(f.repository.list(f.alice.id)[0]!.fact, '7429');
+  assert.equal(f.repository.list(f.bob.id).length, 0);
+});
+
+test('voice memory: anonymous user cannot remember', async (t) => {
+  const f = await liveFixture(t, { anonymous: true });
+
+  const result = f.memory.remember(f.scope, {
+    topic: 'nombre',
+    fact: '7429',
+    durationMs: null,
+    permanent: false,
+  });
+
+  assert.equal(result.status, 'failed');
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: ambiguous presence rejects storage', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(100, [f.alice.id, f.bob.id]);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    }).status,
+    'failed',
+  );
+});
+
+test('voice memory: obsolete session rejects storage', async (t) => {
+  const f = await liveFixture(t);
+
+  assert.equal(
+    f.memory.remember(
+      { ...f.scope, contextVersion: 999 },
+      {
+        topic: 'nombre',
+        fact: '7429',
+        durationMs: null,
+        permanent: false,
+      },
+    ).status,
+    'failed',
+  );
+});
+
+test('voice memory: disabled profile rejects storage', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.setEnabled(
+    f.alice.id,
+    false,
+    f.repository.policy(f.alice.id)!.version,
+  );
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    }).status,
+    'failed',
+  );
+});
+
+test('voice memory: recall provides exact memory identifier', async (t) => {
+  const f = await liveFixture(t);
+
+  const m = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const result = f.memory.recall(f.scope, {
+    query: 'nombre',
+    limit: 10,
+  });
+
+  assert.equal(result.status, 'succeeded');
+  assert.equal(JSON.stringify(result.result).includes(m.id), true);
+});
+
+test('voice memory: individual forgetting', async (t) => {
+  const f = await liveFixture(t);
+
+  const m = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  assert.equal(
+    f.memory.forget(f.scope, { memoryId: m.id }).status,
+    'succeeded',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: cannot forget another profile memory', async (t) => {
+  const f = await liveFixture(t);
+
+  const m = f.repository.rememberExplicit(
+    f.bob.id, 'nombre', '7429',
+  );
+
+  assert.equal(
+    f.memory.forget(f.scope, { memoryId: m.id }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.bob.id).length, 1);
+});
+
+test('voice memory: global deletion requires a request', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  assert.equal(
+    f.memory.confirmForgetAll(f.scope, {
+      token: 'invented-token',
+    }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('voice memory: a token alone cannot authorize global deletion', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const request = f.memory.requestForgetAll(f.scope);
+
+  assert.equal(request.status, 'succeeded');
+
+  const result = request.result as { token: string };
+
+  assert.equal(typeof result.token, 'string');
+
+  assert.equal(
+    f.memory.confirmForgetAll(f.scope, {
+      token: result.token,
+    }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('voice memory: expired global confirmation is rejected', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const request = f.memory.requestForgetAll(f.scope);
+  const result = request.result as { token: string };
+
+  f.advance(61_000);
+
+  assert.equal(
+    f.memory.confirmForgetAll(f.scope, {
+      token: result.token,
+    }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('voice memory: late transcription cannot recreate forgotten memory', async (t) => {
+  const f = await liveFixture(t);
+
+  const m = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  f.advance(600);
+
+  assert.equal(
+    f.memory.forget(f.scope, {
+      memoryId: m.id,
+    }).status,
+    'succeeded',
+  );
+
+  f.advance(600);
+
+  f.input(
+    'late-forgotten',
+    'Mon nombre à retenir est 7429.',
+    700,
+    1100,
+  );
+
+  f.advance(200);
+  await f.close();
+
+  assert.equal(f.extracted.length, 0);
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: spoken confirmation permits global deletion', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  f.repository.rememberExplicit(
+    f.bob.id, 'nombre', '1234',
+  );
+
+  // Actualiser l'identite apres modification de la memoire.
+  f.advance(100);
+
+  const request = f.memory.requestForgetAll(f.scope);
+  assert.equal(request.status, 'succeeded');
+
+  const { token } = request.result as { token: string };
+
+  // Maintenir une reconnaissance continue pendant la parole.
+  f.advance(400);
+  f.advance(500);
+  f.advance(500);
+
+  f.input(
+    'confirmation',
+    'Je confirme la suppression de tous mes souvenirs.',
+    600,
+    1300,
+  );
+
+  f.advance(100);
+
+  assert.equal(
+    f.memory.confirmForgetAll(f.scope, { token }).status,
+    'succeeded',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+  assert.equal(f.repository.list(f.bob.id).length, 1);
+
+  assert.equal(
+    f.memory.confirmForgetAll(f.scope, { token }).status,
+    'failed',
+  );
+});
+
+test('voice memory: assistant speech cannot confirm deletion', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const request = f.memory.requestForgetAll(f.scope);
+  const { token } = request.result as { token: string };
+
+  f.advance(1000);
+
+  f.input(
+    'assistant-confirmation',
+    'Je confirme la suppression de tous mes souvenirs.',
+    100,
+    800,
+    true,
+  );
+
+  f.advance(300);
+
+  assert.equal(
+    f.memory.confirmForgetAll(f.scope, { token }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('voice memory: concurrent modification cancels confirmation', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const request = f.memory.requestForgetAll(f.scope);
+  const { token } = request.result as { token: string };
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'autre nombre', '1234',
+  );
+
+  assert.equal(
+    f.memory.confirmForgetAll(f.scope, { token }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 2);
+});
+
+test('voice memory: ambiguous presence cancels confirmation', async (t) => {
+  const f = await liveFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const request = f.memory.requestForgetAll(f.scope);
+  const { token } = request.result as { token: string };
+
+  f.advance(100, [f.alice.id, f.bob.id]);
+  f.advance(100);
+
+  assert.equal(
+    f.memory.confirmForgetAll(f.scope, { token }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});

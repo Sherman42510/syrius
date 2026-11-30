@@ -64,6 +64,18 @@ const batchColumns = `id, interaction_id AS interactionId, profile_id AS profile
   reason, created_at AS createdAt`;
 
 export class MemoryRepository {
+
+  private onExpired?: (
+    profileId: string,
+    memoryId: string,
+  ) => void;
+
+  setExpirationHandler(
+    handler: (profileId: string, memoryId: string) => void,
+  ) {
+    this.onExpired = handler;
+  }
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly now = Date.now,
@@ -133,13 +145,33 @@ export class MemoryRepository {
     return policy;
   }
   purgeExpired() {
-    this.transaction(() => {
-      const owners = this.db
-        .prepare('SELECT DISTINCT profile_id FROM memories WHERE expires_at <= ?')
-        .all(this.now()) as { profile_id: string }[];
-      for (const row of owners) this.bump(row.profile_id);
-      this.db.prepare('DELETE FROM memories WHERE expires_at <= ?').run(this.now());
+    const removed = this.transaction(() => {
+      const now = this.now();
+
+      const expired = this.db
+        .prepare(
+          'SELECT id, profile_id FROM memories WHERE expires_at <= ?'
+        )
+        .all(now) as { id: string; profile_id: string }[];
+
+      const owners = new Set(
+        expired.map((row) => row.profile_id),
+      );
+
+      for (const profileId of owners)
+        this.bump(profileId);
+
+      this.db
+        .prepare('DELETE FROM memories WHERE expires_at <= ?')
+        .run(now);
+
+      return expired;
     });
+
+    for (const item of removed)
+      this.onExpired?.(item.profile_id, item.id);
+
+    return removed;
   }
   list(profileId: string): MemoryFact[] {
     const rows = this.db
