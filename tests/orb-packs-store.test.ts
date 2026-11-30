@@ -355,3 +355,183 @@ test('Selection personnelle invalide refusee', () => {
 
   db.close();
 });
+
+
+test('Reglages graphiques independants entre profils', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db, 'profile-a');
+  createOrbProfile(db, 'profile-b');
+
+  const pack = store.install(manifest());
+  const id = pack.manifest.id;
+  const defaults = pack.manifest.defaults;
+
+  store.setProfileOrbGraphics('profile-a', id, {
+    ...defaults,
+    primaryColor: '#ff0000',
+    brightness: 70,
+    speed: 150,
+  });
+
+  store.setProfileOrbGraphics('profile-b', id, {
+    ...defaults,
+    primaryColor: '#00ff00',
+    brightness: 40,
+    speed: 50,
+  });
+
+  const a = store.getProfileOrbGraphics('profile-a', id);
+  const b = store.getProfileOrbGraphics('profile-b', id);
+
+  assert.equal(a?.primaryColor, '#ff0000');
+  assert.equal(a?.brightness, 70);
+  assert.equal(a?.speed, 150);
+
+  assert.equal(b?.primaryColor, '#00ff00');
+  assert.equal(b?.brightness, 40);
+  assert.equal(b?.speed, 50);
+
+  assert.deepEqual(store.get(id)?.manifest.defaults, defaults);
+  assert.equal(store.activeId(), null);
+
+  db.close();
+});
+
+test('Reglages memorises pour chaque orbe du profil', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  const first = store.install(manifest());
+  const second = store.install({
+    ...manifest(),
+    id: 'syrius-lotus-test',
+  });
+
+  store.setProfileOrbGraphics(
+    'profile-test',
+    first.manifest.id,
+    { ...first.manifest.defaults, brightness: 50 },
+  );
+
+  store.setProfileOrbGraphics(
+    'profile-test',
+    second.manifest.id,
+    { ...second.manifest.defaults, brightness: 90 },
+  );
+
+  const reopened = new OrbPacksStore(db);
+
+  assert.equal(
+    reopened.getProfileOrbGraphics(
+      'profile-test', first.manifest.id,
+    )?.brightness,
+    50,
+  );
+
+  assert.equal(
+    reopened.getProfileOrbGraphics(
+      'profile-test', second.manifest.id,
+    )?.brightness,
+    90,
+  );
+
+  db.close();
+});
+
+test('Reinitialisation des reglages graphiques personnels', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  const pack = store.install(manifest());
+  const id = pack.manifest.id;
+
+  store.setProfileOrb('profile-test', id);
+
+  store.setProfileOrbGraphics('profile-test', id, {
+    ...pack.manifest.defaults,
+    brightness: 30,
+  });
+
+  store.setProfileOrbGraphics('profile-test', id, null);
+
+  assert.equal(
+    store.getProfileOrbGraphics('profile-test', id),
+    null,
+  );
+
+  assert.equal(store.getProfileOrbId('profile-test'), id);
+
+  db.close();
+});
+
+test('Reglages graphiques invalides refuses', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db);
+
+  const pack = store.install(manifest());
+  const id = pack.manifest.id;
+
+  assert.throws(() =>
+    store.setProfileOrbGraphics('profile-test', id, {
+      ...pack.manifest.defaults,
+      brightness: 500,
+    })
+  );
+
+  assert.throws(() =>
+    store.setProfileOrbGraphics('profile-test', id, {
+      ...pack.manifest.defaults,
+      primaryColor: 'invalid',
+    })
+  );
+
+  assert.equal(
+    store.getProfileOrbGraphics('profile-test', id),
+    null,
+  );
+
+  db.close();
+});
+
+test('Suppression en cascade des reglages graphiques', () => {
+  const { db, store } = setup();
+
+  createOrbProfile(db, 'profile-a');
+  createOrbProfile(db, 'profile-b');
+
+  const pack = store.install(manifest());
+  const id = pack.manifest.id;
+
+  for (const profile of ['profile-a', 'profile-b']) {
+    store.setProfileOrbGraphics(
+      profile, id, pack.manifest.defaults,
+    );
+  }
+
+  db.prepare(
+    'DELETE FROM profiles WHERE id = ?'
+  ).run('profile-a');
+
+  assert.equal(
+    store.getProfileOrbGraphics('profile-a', id),
+    null,
+  );
+
+  assert.notEqual(
+    store.getProfileOrbGraphics('profile-b', id),
+    null,
+  );
+
+  store.remove(id);
+
+  assert.equal(
+    store.getProfileOrbGraphics('profile-b', id),
+    null,
+  );
+
+  db.close();
+});
