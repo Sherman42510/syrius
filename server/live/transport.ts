@@ -1318,7 +1318,22 @@ export class LiveTransport implements SessionTransport {
         this.sendItem(
           active,
           item.call_id,
-          this.memory.remember(active.scope, args),
+          (() => {
+          const result = this.memory!.remember(active.scope, args);
+
+          this.logs?.write(
+            result.status === 'succeeded' ? 'info' : 'warn',
+            'memory',
+            'Execution outil memoire',
+            {
+              tool: 'memory__remember',
+              status: result.status,
+              interactionId: active.scope.interactionId,
+            },
+          );
+
+          return result;
+        })(),
         );
         this.finishTool(active, delegation);
         return;
@@ -1328,7 +1343,22 @@ export class LiveTransport implements SessionTransport {
         this.sendItem(
           active,
           item.call_id,
-          this.memory.forget(active.scope, args),
+          (() => {
+          const result = this.memory!.forget(active.scope, args);
+
+          this.logs?.write(
+            result.status === 'succeeded' ? 'info' : 'warn',
+            'memory',
+            'Execution outil memoire',
+            {
+              tool: 'memory__forget',
+              status: result.status,
+              interactionId: active.scope.interactionId,
+            },
+          );
+
+          return result;
+        })(),
         );
         this.finishTool(active, delegation);
         return;
@@ -1338,7 +1368,22 @@ export class LiveTransport implements SessionTransport {
         this.sendItem(
           active,
           item.call_id,
-          this.memory.requestForgetAll(active.scope),
+          (() => {
+          const result = this.memory!.requestForgetAll(active.scope);
+
+          this.logs?.write(
+            result.status === 'succeeded' ? 'info' : 'warn',
+            'memory',
+            'Execution outil memoire',
+            {
+              tool: 'memory__forget_all_request',
+              status: result.status,
+              interactionId: active.scope.interactionId,
+            },
+          );
+
+          return result;
+        })(),
         );
         this.finishTool(active, delegation);
         return;
@@ -1349,7 +1394,22 @@ export class LiveTransport implements SessionTransport {
         this.sendItem(
           active,
           item.call_id,
-          this.memory.confirmForgetAll(active.scope, args),
+          (() => {
+          const result = this.memory!.confirmForgetAll(active.scope, args);
+
+          this.logs?.write(
+            result.status === 'succeeded' ? 'info' : 'warn',
+            'memory',
+            'Execution outil memoire',
+            {
+              tool: 'memory__forget_all_confirm',
+              status: result.status,
+              interactionId: active.scope.interactionId,
+            },
+          );
+
+          return result;
+        })(),
         );
         this.finishTool(active, delegation);
         return;
@@ -1357,7 +1417,22 @@ export class LiveTransport implements SessionTransport {
 
       if (name === 'memory__recall' && this.memory) {
         this.beginTool(active, delegation);
-        this.sendItem(active, item.call_id, this.memory.recall(active.scope, args));
+        this.sendItem(active, item.call_id, (() => {
+          const result = this.memory!.recall(active.scope, args);
+
+          this.logs?.write(
+            result.status === 'succeeded' ? 'info' : 'warn',
+            'memory',
+            'Execution outil memoire',
+            {
+              tool: 'memory__recall',
+              status: result.status,
+              interactionId: active.scope.interactionId,
+            },
+          );
+
+          return result;
+        })());
         this.finishTool(active, delegation);
         return;
       }

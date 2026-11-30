@@ -876,11 +876,33 @@ export class PersonalMemory {
     );
   }
 
+  private memoryDiagnosticFailure(
+    reason: string,
+    message: string,
+  ): ToolResult {
+    this.logs?.write(
+      'warn',
+      'memory',
+      'Memorisation refusee',
+      {
+        reason,
+        fragments: this.capture?.fragments.length ?? 0,
+        spans: this.capture?.spans.length ?? 0,
+        ready: this.capture?.readyAt != null,
+      },
+    );
+
+    return toolFailure(message);
+  }
+
   remember(scope: Scope, args: unknown): ToolResult {
     const identity = this.identity(scope);
 
     if (!identity || !args || typeof args !== 'object')
-      return toolFailure('Memoire personnelle indisponible.');
+      return this.memoryDiagnosticFailure(
+        'identity_unavailable',
+        'Memoire personnelle indisponible.',
+      );
 
     const input = args as Record<string, unknown>;
 
@@ -897,7 +919,10 @@ export class PersonalMemory {
         )
       )
     )
-      return toolFailure('Demande de memorisation invalide.');
+      return this.memoryDiagnosticFailure(
+        'invalid_arguments',
+        'Demande de memorisation invalide.',
+      );
 
     this.tick();
 
@@ -906,7 +931,8 @@ export class PersonalMemory {
     );
 
     if (!command)
-      return toolFailure(
+      return this.memoryDiagnosticFailure(
+        'voice_command_unverified',
         'Demande vocale explicite de memorisation non verifiee.',
       );
 
@@ -914,19 +940,22 @@ export class PersonalMemory {
       input.permanent &&
       !/\b(permanent|permanente|definitivement|toujours|indefiniment)\b/u.test(command)
     )
-      return toolFailure(
+      return this.memoryDiagnosticFailure(
+        'permanent_not_authorized',
         'Memorisation permanente non explicitement demandee.',
       );
 
     if (!this.commandContains(command, input.fact))
-      return toolFailure(
+      return this.memoryDiagnosticFailure(
+        'fact_mismatch',
         'Contenu a memoriser non retrouve dans la demande vocale.',
       );
 
     const spokenDuration = this.spokenMemoryDuration(command);
 
     if (input.durationMs !== spokenDuration)
-      return toolFailure(
+      return this.memoryDiagnosticFailure(
+        'duration_mismatch',
         'Duree de memorisation non confirmee par la demande vocale.',
       );
 
@@ -934,7 +963,8 @@ export class PersonalMemory {
       spokenDuration === null &&
       /\b(pendant|durant|jusqu|minutes?|heures?|jours?|semaines?|mois|annees?)\b/u.test(command)
     )
-      return toolFailure(
+      return this.memoryDiagnosticFailure(
+        'duration_unrecognized',
         'Duree non reconnue. Precisez une duree en minutes, heures, jours ou semaines.',
       );
 
@@ -965,7 +995,10 @@ export class PersonalMemory {
         },
       );
     } catch {
-      return toolFailure('Impossible d’enregistrer ce souvenir.');
+      return this.memoryDiagnosticFailure(
+        'storage_error',
+        'Impossible d’enregistrer ce souvenir.',
+      );
     }
   }
 
