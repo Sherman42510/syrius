@@ -123,6 +123,9 @@ export interface MirrorState {
   /** Taille de l’orbe sur le miroir, en pourcentage (100 : taille d’origine). Absent : 100. */
   orbTheme?: OrbThemeSettings;
   activeOrbPack?: import('./orb-packs.js').InstalledOrbPack | null;
+  /** Apparence temporaire de la conversation. */
+  sessionOrbPack?: import('./orb-packs.js').InstalledOrbPack | null;
+  sessionOrbTheme?: OrbThemeSettings;
   orbScale?: number;
   /** Écran de veille (peintures et photos) ; absent des anciens serveurs : désactivé. */
   screensaver?: ScreensaverState;

@@ -420,8 +420,16 @@ export function Mirror({ connection }: { connection: MirrorConnection }) {
       {fresh && <AlarmRinging alarms={state?.alarms} muted={phase !== 'idle'} />}
       <div className="mirror-orb-anchor" data-testid="mirror-orb" />
       <Orb
-        orbTheme={state?.orbTheme}
-        orbPack={state?.activeOrbPack}
+        orbTheme={
+          fresh
+            ? state?.sessionOrbTheme ?? state?.orbTheme
+            : state?.orbTheme
+        }
+        orbPack={
+          fresh
+            ? state?.sessionOrbPack ?? state?.activeOrbPack
+            : state?.activeOrbPack
+        }
         fullscreen
         readAudio={readAudio}
         phase={phase}

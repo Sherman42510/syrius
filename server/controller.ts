@@ -258,6 +258,25 @@ export class SessionController {
   private wakeWordEnabled = false;
   private advancedAudioBuffer = false;
   private activeOrbPack: InstalledOrbPack | null = null;
+
+  private profileOrbResolver:
+    ((profileId: string) => InstalledOrbPack | null) | null = null;
+
+  setProfileOrbResolver(
+    resolver: (profileId: string) => InstalledOrbPack | null,
+  ): void {
+    this.profileOrbResolver = resolver;
+    this.publish();
+  }
+
+  private resolveSessionOrb(): InstalledOrbPack | null {
+    if (
+      !this.profile ||
+      !['connecting', 'ready', 'closing'].includes(this.session.phase)
+    ) return null;
+
+    return this.profileOrbResolver?.(this.profile.id) ?? null;
+  }
   private orbTheme: OrbThemeSettings = { ...DEFAULT_ORB_THEME };
   private orbScale = ORB_SCALE_DEFAULT;
   private voiceProvider: VoiceProvider = 'openai';
@@ -459,6 +478,21 @@ export class SessionController {
     // Mode voix : aucune minuterie de présence ; l’image courante suffit à l’affichage.
     const engaged = voice ? healthy && this.observation!.engaged : this.isEngaged();
     const visibleCards = this.cards.filter((card) => card.expiresAt > now && this.current(card));
+    const sessionOrbPack = this.resolveSessionOrb();
+
+    const sessionOrbTheme = sessionOrbPack
+      ? {
+          ...sessionOrbPack.manifest.defaults,
+          quality: this.orbTheme.quality,
+          ...(this.orbTheme.nebulaByPack
+            ? { nebulaByPack: this.orbTheme.nebulaByPack }
+            : {}),
+          ...(this.orbTheme.nebulaStatesByPack
+            ? { nebulaStatesByPack: this.orbTheme.nebulaStatesByPack }
+            : {}),
+        }
+      : undefined;
+
     const state: MirrorState = {
       setup: { ...this.setup },
       openaiBlocked: this.isOpenAIBlocked(),
@@ -466,6 +500,8 @@ export class SessionController {
       advancedAudioBuffer: this.advancedAudioBuffer,
       orbTheme: { ...this.orbTheme },
       activeOrbPack: this.activeOrbPack,
+      sessionOrbPack,
+      ...(sessionOrbTheme ? { sessionOrbTheme } : {}),
       orbScale: this.orbScale,
       screensaver: {
         ...this.screensaver,

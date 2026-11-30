@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { CircleAlert, Plus, ScanFace, UserRound } from 'lucide-react';
 import type { Profile } from '../../../shared/types';
+import type { InstalledOrbPack } from '../../../shared/orb-packs';
 import { duplicateNameMessage, sameNameProfile } from '../../../shared/profile-names';
 import { api } from '../../api';
 import type { RunAction } from './types';
@@ -200,6 +201,8 @@ function ProfileRow({
         </span>
         <strong className="text-sm font-medium">{profile.name}</strong>
       </div>
+
+      <ProfileOrbSettings profile={profile} run={run} />
       {fresh && (
         <div className="space-y-3 rounded-lg border border-primary/30 p-3">
           <p className="text-sm leading-relaxed">
@@ -418,5 +421,108 @@ function DeleteProfile({
         </div>
       </AlertDescription>
     </Alert>
+  );
+}
+
+
+function ProfileOrbSettings({
+  profile,
+  run,
+}: {
+  profile: Profile;
+  run: RunAction;
+}) {
+  const [packs, setPacks] = useState<InstalledOrbPack[]>([]);
+  const [selected, setSelected] = useState('');
+  const [saved, setSaved] = useState('');
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    setReady(false);
+    setError(false);
+
+    api.profileOrb(profile.id)
+      .then(result => {
+        if (!current) return;
+        setPacks(result.packs);
+        setSelected(result.packId ?? '');
+        setSaved(result.packId ?? '');
+        setReady(true);
+      })
+      .catch(() => {
+        if (current) setError(true);
+      });
+
+    return () => { current = false; };
+  }, [profile.id]);
+
+  useUnsavedChanges(ready && selected !== saved);
+
+  async function save() {
+    const ok = await run(
+      'Orbe personnelle enregistree.',
+      () => api.saveProfileOrb(profile.id, selected || null),
+    );
+
+    if (ok) setSaved(selected);
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <label
+        className="text-sm font-medium"
+        htmlFor={'orb-' + profile.id}
+      >
+        Orbe personnelle
+      </label>
+
+      <select
+        id={'orb-' + profile.id}
+        className="w-full rounded-md border bg-background p-2 text-sm"
+        value={selected}
+        disabled={!ready}
+        onChange={event => setSelected(event.target.value)}
+      >
+        <option value="">Orbe generale du foyer</option>
+
+        {selected &&
+          !packs.some(pack => pack.manifest.id === selected) && (
+            <option value={selected} disabled>
+              Orbe indisponible
+            </option>
+          )}
+
+        {packs.map(pack => (
+          <option
+            key={pack.manifest.id}
+            value={pack.manifest.id}
+          >
+            {pack.manifest.name}
+          </option>
+        ))}
+      </select>
+
+      <p className="text-xs text-muted-foreground">
+        Cette orbe est affichee pendant les conversations
+        associees a ce profil.
+      </p>
+
+      {error && (
+        <p className="text-xs text-destructive">
+          Impossible de charger les orbes.
+        </p>
+      )}
+
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!ready || selected === saved}
+        onClick={() => { void save(); }}
+      >
+        Enregistrer l'orbe
+      </Button>
+    </div>
   );
 }

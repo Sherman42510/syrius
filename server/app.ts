@@ -2225,6 +2225,10 @@ export async function createApp(
     );
   }
 
+  controller.setProfileOrbResolver(
+    profileId => orbPacks.getProfileOrb(profileId),
+  );
+
   syncActiveOrbPack();
 
   app.get<{ Params: { id: string } }>(
