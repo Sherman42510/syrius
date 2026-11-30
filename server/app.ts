@@ -584,6 +584,8 @@ export async function createApp(
     options.memoryExtractor ?? configuredMemoryExtractor(),
     now,
     logs,
+    (profileId, memoryId) =>
+      eraser.memoriesForgotten(profileId, memoryId),
   );
   live.attachMemory(memory);
   secretStore.onChange((name) => {

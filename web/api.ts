@@ -228,6 +228,14 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ enabled, version }),
     }),
+  memoryInactivity: (profileId: string, days: number, version: number) =>
+    request<MemoryView>(
+      '/api/admin/memory/' + encodeURIComponent(profileId) + '/inactivity',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ days, version }),
+      },
+    ),
   editMemory: (profileId: string, id: string, edit: MemoryEdit) =>
     request<MemoryView>(
       '/api/admin/memory/' + encodeURIComponent(profileId) + '/' + encodeURIComponent(id),

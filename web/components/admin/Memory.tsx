@@ -242,6 +242,45 @@ function MemoryPanel({
               ? 'Cornelius peut retenir des faits et s’en servir quand on le lui demande.'
               : 'Cornelius ne retient plus rien et ne consulte plus ces souvenirs. Ils restent visibles ici.'}
           </p>
+          <Field
+            id="memory-inactivity"
+            label="Durée de conservation sans utilisation"
+            help="Les souvenirs renouvelables expirent après cette durée sans consultation ciblée."
+          >
+            <NativeSelect
+              id="memory-inactivity"
+              wrapperClassName="w-full sm:w-64"
+              className="w-full"
+              disabled={!view.enabled}
+              value={String(view.inactivityDays ?? 7)}
+              onChange={(event) => {
+                const days = Number(event.target.value);
+                void mutate(
+                  'Durée de conservation enregistrée.',
+                  (version) =>
+                    api.memoryInactivity(view.profileId, days, version),
+                  'La mémoire a changé. Vérifiez le réglage puis recommencez.',
+                );
+              }}
+            >
+              {Array.from({ length: 365 }, (_, index) => index + 1).map(
+                (days) => (
+                  <NativeSelectOption key={days} value={String(days)}>
+                    {days === 7
+                      ? '7 jours (par défaut)'
+                      : days === 1
+                        ? '1 jour'
+                        : `${days} jours`}
+                  </NativeSelectOption>
+                ),
+              )}
+            </NativeSelect>
+          </Field>
+          <p className="text-xs text-muted-foreground">
+            Ce réglage concerne les nouveaux souvenirs renouvelables
+            et leurs prochaines consultations. Les expirations fixes
+            et les souvenirs permanents restent inchangés.
+          </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
             Après la conversation, ce que {name} a dit et ses souvenirs actuels sont envoyés au
             fournisseur vocal choisi, qui propose quoi retenir. Le texte de la conversation est
@@ -376,10 +415,17 @@ function MemoryRow({
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <p className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-medium">{memory.topic}</span>
-            {memory.scope === 'temporary' && (
-              <Badge variant="outline" title={'Expire le ' + formatWhen(memory.expiresAt!)}>
-                Temporaire
+            {memory.scope === 'temporary' ? (
+              <Badge
+                variant="outline"
+                title={'Expire le ' + formatWhen(memory.expiresAt!)}
+              >
+                {memory.renewOnRecall
+                  ? 'Temporaire renouvelable'
+                  : 'Expiration fixe'}
               </Badge>
+            ) : (
+              <Badge variant="secondary">Permanent</Badge>
             )}
             {memory.origin === 'admin' && <Badge variant="secondary">Corrigé</Badge>}
           </p>

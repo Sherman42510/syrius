@@ -1313,6 +1313,26 @@ export class LiveTransport implements SessionTransport {
         this.finishTool(active, delegation);
         return;
       }
+      if (name === 'memory__remember' && this.memory) {
+        this.beginTool(active, delegation);
+        this.sendItem(
+          active,
+          item.call_id,
+          this.memory.remember(active.scope, args),
+        );
+        this.finishTool(active, delegation);
+        return;
+      }
+      if (name === 'memory__forget' && this.memory) {
+        this.beginTool(active, delegation);
+        this.sendItem(
+          active,
+          item.call_id,
+          this.memory.forget(active.scope, args),
+        );
+        this.finishTool(active, delegation);
+        return;
+      }
       if (name === 'memory__recall' && this.memory) {
         this.beginTool(active, delegation);
         this.sendItem(active, item.call_id, this.memory.recall(active.scope, args));

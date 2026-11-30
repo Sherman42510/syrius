@@ -44,7 +44,7 @@ import {
 import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { memoryMigration } from './memory-store.js';
+import { memoryMigration, memoryInactivityMigration } from './memory-store.js';
 import { homeAssistantMigration } from './home-assistant-store.js';
 import { agentsMigration } from './agents-store.js';
 import { addonRefsMigration } from './addons/migrations.js';
@@ -478,7 +478,7 @@ ${googlePhotosMigration}`,
       CHECK (json_valid(settings))
   ) STRICT;
   INSERT OR IGNORE INTO orb_theme_preferences (id) VALUES (1);`,
-
+  memoryInactivityMigration,
 ];
 
 /** The server owns this connection. Backups include WAL changes via SQLite itself. */
@@ -506,7 +506,42 @@ export function openDatabase(path: string): DatabaseSync {
       db.exec('BEGIN IMMEDIATE');
       try {
         for (let index = version; index < migrations.length; index++) {
-          db.exec(migrations[index]!);
+          const migration = migrations[index]!;
+
+          if (migration === memoryInactivityMigration) {
+            // Cette migration doit aussi pouvoir etre rejouee.
+            const policies = db
+              .prepare('PRAGMA table_info(memory_policies)')
+              .all();
+
+            const memories = db
+              .prepare('PRAGMA table_info(memories)')
+              .all();
+
+            if (!policies.some((column) =>
+              column.name === 'inactivity_days'
+            )) {
+              db.exec(`
+                ALTER TABLE memory_policies
+                ADD COLUMN inactivity_days
+                INTEGER NOT NULL DEFAULT 7
+                CHECK (inactivity_days BETWEEN 1 AND 365)
+              `);
+            }
+
+            if (!memories.some((column) =>
+              column.name === 'renew_on_recall'
+            )) {
+              db.exec(`
+                ALTER TABLE memories
+                ADD COLUMN renew_on_recall
+                INTEGER NOT NULL DEFAULT 0
+                CHECK (renew_on_recall IN (0, 1))
+              `);
+            }
+          } else {
+            db.exec(migration);
+          }
           db.exec(`PRAGMA user_version = ${index + 1}`);
         }
         db.exec('COMMIT');

@@ -5,6 +5,7 @@ export interface MemoryFact {
   fact: string;
   scope: 'durable' | 'temporary';
   expiresAt: number | null;
+  renewOnRecall?: boolean;
   createdAt: number;
   updatedAt: number;
   evidence: { turnId: string; interactionId: string; startMs: number; endMs: number }[];
@@ -44,6 +45,7 @@ export interface MemoryBatch {
   createdAt: number;
 }
 export interface MemoryView {
+  inactivityDays?: number;
   profileId: string;
   enabled: boolean;
   version: number;

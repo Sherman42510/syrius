@@ -19,6 +19,19 @@ const policySchema = compile<{ enabled: boolean; version: number }>({
   required: ['enabled', 'version'],
   properties: { enabled: { type: 'boolean' }, version },
 });
+const inactivitySchema = compile<{
+  days: number;
+  version: number;
+}>({
+  type: 'object',
+  additionalProperties: false,
+  required: ['days', 'version'],
+  properties: {
+    days: { type: 'integer', minimum: 1, maximum: 365 },
+    version,
+  },
+});
+
 const editSchema = compile<MemoryEdit>({
   type: 'object',
   additionalProperties: false,
@@ -72,6 +85,29 @@ export function registerMemory(
       });
     },
   );
+  app.patch<{ Params: { profileId: string } }>(
+    '/api/admin/memory/:profileId/inactivity',
+    options,
+    async (request, reply) => {
+      if (!inactivitySchema(request.body))
+        return reply.code(400).send({
+          error: 'Duree d’inactivite invalide.',
+        });
+
+      const { days, version } = request.body;
+
+      return handle(reply, () => {
+        memory.repository.setInactivityDays(
+          request.params.profileId,
+          days,
+          version,
+        );
+
+        return changed(request.params.profileId);
+      });
+    },
+  );
+
   app.put<{ Params: { profileId: string; id: string } }>(
     '/api/admin/memory/:profileId/:id',
     options,

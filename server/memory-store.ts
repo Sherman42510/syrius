@@ -40,6 +40,15 @@ export const memoryMigration = `
     UNIQUE (interaction_id, profile_id)
   ) STRICT;`;
 
+export const memoryInactivityMigration = `
+  ALTER TABLE memory_policies ADD COLUMN inactivity_days
+    INTEGER NOT NULL DEFAULT 7
+    CHECK (inactivity_days BETWEEN 1 AND 365);
+  ALTER TABLE memories ADD COLUMN renew_on_recall
+    INTEGER NOT NULL DEFAULT 0
+    CHECK (renew_on_recall IN (0, 1));
+`;
+
 export class MemoryError extends Error {
   constructor(
     message: string,
@@ -49,7 +58,8 @@ export class MemoryError extends Error {
   }
 }
 const factColumns = `id, profile_id AS profileId, topic, fact, scope, expires_at AS expiresAt,
-  created_at AS createdAt, updated_at AS updatedAt, evidence, origin`;
+  created_at AS createdAt, updated_at AS updatedAt, evidence, origin,
+  renew_on_recall AS renewOnRecall`;
 const batchColumns = `id, interaction_id AS interactionId, profile_id AS profileId, version, status,
   reason, created_at AS createdAt`;
 
@@ -71,6 +81,34 @@ export class MemoryRepository {
       .get(profileId) as { enabled: number; version: number } | undefined;
     return row ? { enabled: !!row.enabled, version: row.version } : null;
   }
+  inactivityDays(profileId: string): number {
+    if (!this.policy(profileId))
+      throw new MemoryError('Profil introuvable.', 404);
+
+    const row = this.db
+      .prepare('SELECT inactivity_days FROM memory_policies WHERE profile_id = ?')
+      .get(profileId);
+
+    return Number(row?.inactivity_days ?? 7);
+  }
+
+  setInactivityDays(profileId: string, days: number, version: number) {
+    if (!Number.isInteger(days) || days < 1 || days > 365)
+      throw new MemoryError('Duree d’inactivite invalide.');
+
+    this.transaction(() => {
+      this.requireVersion(profileId, version);
+
+      if (this.inactivityDays(profileId) === days) return;
+
+      this.db.prepare(
+        'UPDATE memory_policies SET inactivity_days = ? WHERE profile_id = ?'
+      ).run(days, profileId);
+
+      this.bump(profileId);
+    });
+  }
+
   private transaction<T>(run: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -113,6 +151,7 @@ export class MemoryRepository {
     return rows.map((row) => ({
       ...row,
       evidence: JSON.parse(String(row.evidence)),
+      renewOnRecall: Boolean(row.renewOnRecall),
     })) as unknown as MemoryFact[];
   }
   view(profileId: string): MemoryView {
@@ -125,7 +164,13 @@ export class MemoryRepository {
       ORDER BY created_at DESC, id DESC LIMIT 20`,
       )
       .all(profileId) as unknown as MemoryBatch[];
-    return { profileId, ...policy, memories: this.list(profileId), batches };
+    return {
+      profileId,
+      ...policy,
+      inactivityDays: this.inactivityDays(profileId),
+      memories: this.list(profileId),
+      batches,
+    };
   }
   setEnabled(profileId: string, enabled: boolean, version: number) {
     this.transaction(() => {
@@ -145,7 +190,7 @@ export class MemoryRepository {
       const result = this.db
         .prepare(
           `UPDATE memories SET topic = ?, fact = ?, scope = ?, expires_at = ?,
-        updated_at = ?, evidence = '[]', origin = 'admin' WHERE id = ? AND profile_id = ?`,
+        updated_at = ?, evidence = '[]', origin = 'admin', renew_on_recall = 0 WHERE id = ? AND profile_id = ?`,
         )
         .run(
           edit.topic.trim(),
@@ -172,6 +217,116 @@ export class MemoryRepository {
       this.bump(profileId);
     });
   }
+  /** Enregistrement explicite, sans attendre la fin de conversation. */
+  rememberExplicit(
+    profileId: string,
+    topic: string,
+    fact: string,
+    durationMs: number | null = null,
+    permanent = false,
+  ): MemoryFact {
+    return this.transaction(() => {
+      const policy = this.policy(profileId);
+
+      if (!policy?.enabled)
+        throw new MemoryError('Memoire non autorisee.', 403);
+
+      if (permanent && durationMs !== null)
+        throw new MemoryError('Duree incompatible avec un souvenir permanent.');
+
+      if (durationMs !== null &&
+          (!Number.isSafeInteger(durationMs) || durationMs <= 0))
+        throw new MemoryError('Duree invalide.');
+
+      const now = this.now();
+      const scope = permanent ? 'durable' : 'temporary';
+      const renew = !permanent && durationMs === null;
+
+      const expiresAt = permanent
+        ? null
+        : now + (durationMs ?? this.inactivityDays(profileId) * 86400000);
+
+      if (expiresAt !== null &&
+          (!Number.isFinite(expiresAt) || expiresAt > 8640000000000000))
+        throw new MemoryError('Expiration invalide.');
+
+      this.validateFact({
+        topic,
+        fact,
+        scope,
+        expiresAt: expiresAt === null
+          ? null
+          : new Date(expiresAt).toISOString(),
+      });
+
+      const memories = this.list(profileId);
+
+      const existing = memories.find(
+        (m) => m.topic === topic.trim() && m.fact === fact.trim(),
+      );
+
+      if (!existing && memories.length >= 256)
+        throw new MemoryError('Limite de 256 souvenirs atteinte.');
+
+      const id = existing?.id ?? randomUUID();
+
+      this.db.prepare(`
+        INSERT INTO memories (
+          id, profile_id, topic, fact, scope, expires_at,
+          created_at, updated_at, evidence, origin, renew_on_recall
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', 'conversation', ?)
+        ON CONFLICT(id) DO UPDATE SET
+          scope = excluded.scope,
+          expires_at = excluded.expires_at,
+          updated_at = excluded.updated_at,
+          renew_on_recall = excluded.renew_on_recall
+      `).run(
+        id,
+        profileId,
+        topic.trim(),
+        fact.trim(),
+        scope,
+        expiresAt,
+        existing?.createdAt ?? now,
+        now,
+        Number(renew),
+      );
+
+      this.bump(profileId);
+
+      return this.list(profileId).find((m) => m.id === id)!;
+    });
+  }
+
+  /** Renouvelle uniquement les souvenirs effectivement consultes. */
+  renewRecalled(profileId: string, ids: string[]): void {
+    this.transaction(() => {
+      if (!this.policy(profileId)?.enabled) return;
+
+      const now = this.now();
+      const expiresAt =
+        now + this.inactivityDays(profileId) * 86400000;
+
+      const statement = this.db.prepare(`
+        UPDATE memories
+        SET expires_at = ?
+        WHERE id = ?
+          AND profile_id = ?
+          AND scope = 'temporary'
+          AND renew_on_recall = 1
+          AND expires_at > ?
+          AND expires_at < ?
+      `);
+
+      for (const id of new Set(ids)) {
+        statement.run(
+          expiresAt, id, profileId, now, expiresAt
+        );
+      }
+    });
+  }
+
   private validateFact(value: {
     topic: string;
     fact: string | null;
