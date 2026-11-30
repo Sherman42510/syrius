@@ -554,11 +554,11 @@ export class PersonalMemory {
     );
   }
 
-  private hasForgetAllConfirmation(
+  private verifiedUserCommand(
     scope: Scope,
     identity: Identity,
-    requestedAt: number,
-  ): boolean {
+    requestedAt: number = -Infinity,
+  ): string | null {
     const capture = this.capture;
 
     if (
@@ -567,7 +567,7 @@ export class PersonalMemory {
       capture.readyAt === null ||
       capture.scope.interactionId !== scope.interactionId
     )
-      return false;
+      return null;
 
     const groups: Fragment[][] = [];
     let current: Fragment[] = [];
@@ -590,7 +590,7 @@ export class PersonalMemory {
 
     const latest = groups.at(-1);
 
-    if (!latest?.length) return false;
+    if (!latest?.length) return null;
 
     if (
       latest.some(
@@ -600,7 +600,7 @@ export class PersonalMemory {
           !this.attributable(capture, fragment),
       )
     )
-      return false;
+      return null;
 
     const first = latest[0]!;
     const last = latest.at(-1)!;
@@ -613,7 +613,7 @@ export class PersonalMemory {
           fragment.end > first.start,
       )
     )
-      return false;
+      return null;
 
     const text = normalize(
       latest.map((fragment) => fragment.text).join('')
@@ -622,8 +622,59 @@ export class PersonalMemory {
       .replace(/ +/gu, ' ')
       .trim();
 
-    return text ===
-      'je confirme la suppression de tous mes souvenirs';
+    return text;
+  }
+
+  private hasForgetAllConfirmation(
+    scope: Scope,
+    identity: Identity,
+    requestedAt: number,
+  ): boolean {
+    return this.verifiedUserCommand(
+      scope, identity, requestedAt,
+    ) === 'je confirme la suppression de tous mes souvenirs';
+  }
+
+  private explicitMemoryIntent(
+    scope: Scope,
+    identity: Identity,
+    action: 'remember' | 'forget',
+  ): string | null {
+    const text = this.verifiedUserCommand(
+      scope,
+      identity,
+      this.now() - 30_000,
+    );
+
+    if (!text) return null;
+
+    // Refuser les negations et formulations ambigues.
+    if (/\b(ne|pas|jamais|sans|aucun|aucune|exemple|imagine|supposons|si)\b/u.test(text))
+      return null;
+
+    const command = text.replace(
+      /^(?:(?:syrius|sirius|cornelius|cornelius) )+/u,
+      '',
+    );
+
+    const remember =
+      /^(?:retiens|memorise|enregistre|note|souviens toi|rappelle toi|garde(?: en memoire)?|peux tu (?:retenir|memoriser|enregistrer|noter|garder))\b/u;
+
+    const forget =
+      /^(?:oublie|supprime|efface|peux tu (?:oublier|supprimer|effacer))\b/u;
+
+    if (!(action === 'remember' ? remember : forget).test(command))
+      return null;
+
+    // Une demande globale ne doit pas passer
+    // par la suppression individuelle.
+    if (
+      action === 'forget' &&
+      /\b(tout|tous|toutes|integralite)\b/u.test(command)
+    )
+      return null;
+
+    return command;
   }
 
   confirmForgetAll(scope: Scope, args: unknown): ToolResult {
@@ -718,6 +769,13 @@ export class PersonalMemory {
     if (!memory)
       return toolFailure('Souvenir introuvable.');
 
+    this.tick();
+
+    if (!this.explicitMemoryIntent(scope, identity, 'forget'))
+      return toolFailure(
+        'Demande vocale explicite de suppression non verifiee.',
+      );
+
     try {
       this.repository.forget(
         identity.profileId,
@@ -769,6 +827,25 @@ export class PersonalMemory {
       )
     )
       return toolFailure('Demande de memorisation invalide.');
+
+    this.tick();
+
+    const command = this.explicitMemoryIntent(
+      scope, identity, 'remember',
+    );
+
+    if (!command)
+      return toolFailure(
+        'Demande vocale explicite de memorisation non verifiee.',
+      );
+
+    if (
+      input.permanent &&
+      !/\b(permanent|permanente|definitivement|toujours|indefiniment)\b/u.test(command)
+    )
+      return toolFailure(
+        'Memorisation permanente non explicitement demandee.',
+      );
 
     try {
       const memory = this.repository.rememberExplicit(

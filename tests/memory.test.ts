@@ -737,6 +737,10 @@ test('le résultat d’une extraction sans fait utile est lisible dans l’admin
 test('voice memory: immediate personal storage', async (t) => {
   const f = await liveFixture(t);
 
+  f.advance(600);
+  f.input('remember-command', 'Retiens que mon nombre est 7429.', 100, 500);
+  f.advance(100);
+
   const result = f.memory.remember(f.scope, {
     topic: 'nombre',
     fact: '7429',
@@ -839,6 +843,11 @@ test('voice memory: individual forgetting', async (t) => {
     f.alice.id, 'nombre', '7429',
   );
 
+  f.advance(100);
+  f.advance(600);
+  f.input('forget-command', 'Oublie mon nombre.', 200, 600);
+  f.advance(100);
+
   assert.equal(
     f.memory.forget(f.scope, { memoryId: m.id }).status,
     'succeeded',
@@ -933,7 +942,10 @@ test('voice memory: late transcription cannot recreate forgotten memory', async 
     f.alice.id, 'nombre', '7429',
   );
 
+  f.advance(100);
   f.advance(600);
+  f.input('forget-command', 'Oublie mon nombre.', 200, 600);
+  f.advance(100);
 
   assert.equal(
     f.memory.forget(f.scope, {
@@ -1076,4 +1088,140 @@ test('voice memory: ambiguous presence cancels confirmation', async (t) => {
   );
 
   assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('voice memory: remember without spoken command is rejected', async (t) => {
+  const f = await liveFixture(t);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: ordinary conversation cannot trigger immediate storage', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(600);
+  f.input('ordinary', 'Mon nombre est 7429.', 100, 500);
+  f.advance(100);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: assistant cannot authorize storage', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(600);
+  f.input('assistant', 'Retiens mon nombre 7429.', 100, 500, true);
+  f.advance(100);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: forget without spoken command is rejected', async (t) => {
+  const f = await liveFixture(t);
+
+  const m = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  assert.equal(
+    f.memory.forget(f.scope, { memoryId: m.id }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('voice memory: negative deletion command is rejected', async (t) => {
+  const f = await liveFixture(t);
+
+  const m = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  f.advance(100);
+  f.advance(600);
+  f.input('negative', 'Ne supprime pas mon nombre.', 200, 600);
+  f.advance(100);
+
+  assert.equal(
+    f.memory.forget(f.scope, { memoryId: m.id }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('voice memory: permanent storage requires explicit permission', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(600);
+  f.input('temporary', 'Retiens mon nombre 7429.', 100, 500);
+  f.advance(100);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: true,
+    }).status,
+    'failed',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice memory: explicit permanent storage is allowed', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(600);
+  f.input(
+    'permanent',
+    'Retiens définitivement mon nombre 7429.',
+    100,
+    500,
+  );
+  f.advance(100);
+
+  assert.equal(
+    f.memory.remember(f.scope, {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: true,
+    }).status,
+    'succeeded',
+  );
+
+  assert.equal(f.repository.list(f.alice.id)[0]!.scope, 'durable');
 });
