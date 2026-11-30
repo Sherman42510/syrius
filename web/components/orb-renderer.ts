@@ -263,6 +263,12 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
   const presenceMotion = createPresenceMotion();
 
   return {
+    isVisualReady() {
+      return !glbRenderer ||
+        glbRenderer.ready ||
+        glbRenderer.failed;
+    },
+
     isModelReady() {
       return glbRenderer?.ready === true && glbRenderer.group.visible;
     },

@@ -264,6 +264,10 @@ export function createOrbRenderer2D(canvas: HTMLCanvasElement) {
       }
     },
 
+    isVisualReady() {
+      return !loadedId || textureReady;
+    },
+
     dispose() {
       if(texture){texture.onload=null;texture.onerror=null;texture.src='';texture=null;}
       jarvis.dispose();

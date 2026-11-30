@@ -91,12 +91,92 @@ export const Orb = memo(function Orb({
   recognitionKey = null,
   webSearchActive = false,
   fullscreen = false,
-  orbTheme: serverOrbTheme = DEFAULT_ORB_THEME,
-  orbPack = null,
+  orbTheme: requestedOrbTheme = DEFAULT_ORB_THEME,
+  orbPack: requestedOrbPack = null,
   readAudio,
   onGraphicsStats,
   onThumbnail,
 }: OrbProps) {
+  const appearanceKey = [
+    requestedOrbPack?.manifest.id ?? 'original',
+    requestedOrbPack?.installedAt ?? '',
+    requestedOrbTheme.theme,
+    requestedOrbTheme.renderMode,
+  ].join(':');
+
+  const requestedAppearance = useRef({
+    key: appearanceKey,
+    theme: requestedOrbTheme,
+    pack: requestedOrbPack,
+  });
+
+  requestedAppearance.current = {
+    key: appearanceKey,
+    theme: requestedOrbTheme,
+    pack: requestedOrbPack,
+  };
+
+  const [shownAppearance, setShownAppearance] = useState(
+    requestedAppearance.current,
+  );
+
+  const appearanceTransition = useRef<{
+    stage: 'stable' | 'out' | 'loading' | 'in';
+    started: number;
+    scale: number;
+  }>({
+    stage: 'stable',
+    started: 0,
+    scale: 1,
+  });
+
+  const sameAppearance = shownAppearance.key === appearanceKey;
+
+  const serverOrbTheme = sameAppearance
+    ? requestedOrbTheme
+    : shownAppearance.theme;
+
+  const orbPack = sameAppearance
+    ? requestedOrbPack
+    : shownAppearance.pack;
+
+  useEffect(() => {
+    if (sameAppearance) return;
+
+    const reduced = matchMedia(
+      '(prefers-reduced-motion: reduce)',
+    ).matches;
+
+    if (!fullscreen || reduced) {
+      appearanceTransition.current = {
+        stage: 'stable',
+        started: performance.now(),
+        scale: 1,
+      };
+
+      setShownAppearance(requestedAppearance.current);
+      return;
+    }
+
+    appearanceTransition.current = {
+      stage: 'out',
+      started: performance.now(),
+      scale: appearanceTransition.current.scale,
+    };
+
+    const timer = setTimeout(() => {
+      appearanceTransition.current = {
+        stage: 'loading',
+        started: performance.now(),
+        scale: 0.04,
+      };
+
+      setShownAppearance(requestedAppearance.current);
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [appearanceKey, sameAppearance, fullscreen]);
+
   const localProfile=useLocalOrbQuality(fullscreen);
   const orbTheme=fullscreen ? applyLocalOrbQuality(serverOrbTheme,localProfile) : serverOrbTheme;
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -270,6 +350,38 @@ export const Orb = memo(function Orb({
         ? timestamp - Math.max(0, (timestamp - last) % interval)
         : timestamp;
       const viewport = layout();
+      const transition = appearanceTransition.current;
+      const elapsed = Math.max(0, timestamp - transition.started);
+
+      let orbFactor = 1;
+
+      if (motion.matches) {
+        transition.stage = 'stable';
+        transition.scale = 1;
+      } else if (transition.stage === 'out') {
+        const progress = Math.min(1, elapsed / 400);
+        const eased = progress * progress * (3 - 2 * progress);
+
+        orbFactor = Math.max(
+          0.04,
+          transition.scale * (1 - eased),
+        );
+      } else if (transition.stage === 'loading') {
+        orbFactor = 0.04;
+      } else if (transition.stage === 'in') {
+        const progress = Math.min(1, elapsed / 800);
+        const eased = progress * progress * (3 - 2 * progress);
+
+        orbFactor = 0.04 + 0.96 * eased;
+
+        if (progress >= 1) {
+          transition.stage = 'stable';
+        }
+      }
+
+      transition.scale = orbFactor;
+
+      viewport.orb.size *= orbFactor;
       const targetRatio =
         Math.min(devicePixelRatio, 2) *
         profile.resolution / 100;
@@ -296,6 +408,14 @@ export const Orb = memo(function Orb({
         },
         viewport,
       );
+
+      if (
+        transition.stage === 'loading' &&
+        (scene.isVisualReady() || elapsed >= 10000)
+      ) {
+        transition.stage = 'in';
+        transition.started = timestamp;
+      }
 
       if (onThumbnail && !thumbnailSent && 'isModelReady' in scene) {
         if (scene.isModelReady()) {

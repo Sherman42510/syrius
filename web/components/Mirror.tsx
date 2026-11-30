@@ -421,12 +421,12 @@ export function Mirror({ connection }: { connection: MirrorConnection }) {
       <div className="mirror-orb-anchor" data-testid="mirror-orb" />
       <Orb
         orbTheme={
-          fresh
+          fresh && !satelliteName
             ? state?.sessionOrbTheme ?? state?.orbTheme
             : state?.orbTheme
         }
         orbPack={
-          fresh
+          fresh && !satelliteName
             ? state?.sessionOrbPack ?? state?.activeOrbPack
             : state?.activeOrbPack
         }
