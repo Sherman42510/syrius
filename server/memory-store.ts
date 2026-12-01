@@ -641,13 +641,41 @@ export class MemoryRepository {
       const subject = (topic: string) =>
         topic.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('fr');
       const subjects = new Set([...existing.values()].map((fact) => subject(fact.topic)));
-      const changes = proposal.changes.map((change) => {
+      let ambiguousDuplicate = false;
+
+      const changes = proposal.changes.map((original) => {
+        const change = {
+          ...original,
+          fact: original.fact === null
+            ? null
+            : normalizedMemoryValue(original.topic, original.fact),
+        };
         const known =
           change.memoryId !== null &&
           (existing.has(change.memoryId) || !!anywhere.get(change.memoryId));
         if (known) return change;
         if (change.operation === 'add') {
           subjects.add(subject(change.topic));
+
+          const matches = change.fact === null
+            ? []
+            : [...existing.values()].filter(
+                (memory) => equivalentMemory(memory, {
+                  topic: change.topic,
+                  fact: change.fact!,
+                }),
+              );
+
+          if (matches.length > 1)
+            ambiguousDuplicate = true;
+
+          if (matches.length === 1)
+            return {
+              ...change,
+              operation: 'update' as const,
+              memoryId: matches[0]!.id,
+            };
+
           return { ...change, memoryId: null };
         }
         if (change.operation === 'update' && !subjects.has(subject(change.topic))) {
@@ -656,6 +684,9 @@ export class MemoryRepository {
         }
         return change;
       });
+      if (ambiguousDuplicate)
+        return reject('Plusieurs souvenirs equivalents a rapprocher.');
+
       const touched = new Set<string>();
 
       const retentions = new Map<
@@ -737,8 +768,10 @@ export class MemoryRepository {
           change.operation === 'add' &&
           this.list(stored.profileId).some(
             (m) =>
-              m.topic === change.topic.trim() &&
-              m.fact === change.fact!.trim() &&
+              equivalentMemory(m, {
+                topic: change.topic,
+                fact: change.fact!,
+              }) &&
               m.scope === retention.scope &&
               m.expiresAt === retention.expiresAt &&
               m.renewOnRecall === retention.renewOnRecall,

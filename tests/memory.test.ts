@@ -1994,3 +1994,145 @@ test('normalization: different fruits remain independent', (t) => {
   assert.equal(f.repository.list(f.alice.id).length, 2);
 });
 
+
+test('normalization: automatic extraction recognizes an existing fruit', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  const batch = f.repository.begin(
+    'automatic-fruit', f.alice.id, 1,
+  )!;
+
+  assert.equal(
+    f.repository.apply(
+      batch,
+      proposal(change({
+        topic: 'fruit préféré',
+        fact: 'la pomme',
+      })),
+      f.turns.map((turn) => ({
+        ...turn,
+        version: 1,
+        text: 'Retiens pendant deux jours que mon fruit prefere est la pomme.',
+      })),
+    ),
+    true,
+  );
+
+  const memories = f.repository.list(f.alice.id);
+
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0]!.id, first.id);
+  assert.equal(memories[0]!.expiresAt, 1_000_000 + 2 * 86400000);
+  assert.equal(memories[0]!.renewOnRecall, false);
+});
+
+test('normalization: automatic extraction preserves fixed expiration', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme', 2 * 86400000,
+  );
+
+  f.advance(3600000);
+
+  const batch = f.repository.begin(
+    'automatic-fixed', f.alice.id, 1,
+  )!;
+
+  assert.equal(
+    f.repository.apply(
+      batch,
+      proposal(change({
+        topic: 'fruit préféré',
+        fact: 'la pomme',
+      })),
+      f.turns.map((turn) => ({
+        ...turn,
+        version: 1,
+        text: 'Mon fruit prefere est la pomme.',
+      })),
+    ),
+    true,
+  );
+
+  const memories = f.repository.list(f.alice.id);
+
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0]!.expiresAt, first.expiresAt);
+  assert.equal(memories[0]!.renewOnRecall, false);
+});
+
+test('normalization: automatic extraction stores French numbers', (t) => {
+  const f = storeFixture(t);
+
+  assert.equal(
+    f.repository.apply(
+      f.batch,
+      proposal(change({
+        topic: 'nombre',
+        fact: 'sept mille quatre cent vingt-neuf',
+      })),
+      f.turns.map((turn) => ({
+        ...turn,
+        text: 'Retiens mon nombre sept mille quatre cent vingt-neuf.',
+      })),
+    ),
+    true,
+  );
+
+  assert.equal(
+    f.repository.list(f.alice.id)[0]!.fact,
+    '7429',
+  );
+});
+
+test('normalization: automatic and immediate numeric memories match', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const batch = f.repository.begin(
+    'automatic-number', f.alice.id, 1,
+  )!;
+
+  assert.equal(
+    f.repository.apply(
+      batch,
+      proposal(change({
+        topic: 'nombre',
+        fact: 'sept, quatre, deux, neuf',
+      })),
+      f.turns.map((turn) => ({
+        ...turn,
+        version: 1,
+        text: 'Mon nombre est sept quatre deux neuf.',
+      })),
+    ),
+    true,
+  );
+
+  const memories = f.repository.list(f.alice.id);
+
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0]!.id, first.id);
+  assert.equal(memories[0]!.fact, '7429');
+});
+
+for (const value of ['7,4', '7.4', '-7429', '+7429']) {
+  test(`normalization: preserve numeric value ${value}`, (t) => {
+    const f = storeFixture(t);
+
+    const memory = f.repository.rememberExplicit(
+      f.alice.id, 'nombre', value,
+    );
+
+    assert.equal(memory.fact, value);
+  });
+}
+

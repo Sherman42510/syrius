@@ -99,6 +99,11 @@ export function normalizeMemoryNumber(value: string): string | null {
 
   if (!text) return null;
 
+  // Ne jamais transformer un decimal ou un nombre signe en entier positif.
+  if (/^\s*[+-]/u.test(value) ||
+      /\d[.,]\d/u.test(value))
+    return null;
+
   // Conserver les zeros initiaux.
   if (/^\d+$/u.test(value.trim()))
     return value.trim();
@@ -127,10 +132,6 @@ export function normalizeMemoryNumber(value: string): string | null {
       Object.hasOwn(digits, word))) {
     return words.map((word) => digits[word] ?? word).join('');
   }
-
-  // Ne pas confondre un nombre decimal avec une suite de chiffres.
-  if (/^\d+[.,]\d+$/u.test(value.trim()))
-    return null;
 
   const number = frenchInteger(text);
 
