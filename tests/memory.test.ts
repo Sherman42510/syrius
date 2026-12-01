@@ -2136,3 +2136,161 @@ for (const value of ['7,4', '7.4', '-7429', '+7429']) {
   });
 }
 
+
+test('merge: fixed retention takes priority over renewable retention', (t) => {
+  const f = storeFixture(t);
+
+  const renewable = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  const fixed = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'poire',
+    2 * 86400000,
+  );
+
+  // Simuler un doublon provenant d'une ancienne version.
+  f.db.prepare(
+    'UPDATE memories SET fact = ? WHERE id = ?',
+  ).run('la poire', renewable.id);
+
+  const cleaned: string[] = [];
+
+  f.repository.setExpirationHandler((profileId, id) => {
+    assert.equal(profileId, f.alice.id);
+    cleaned.push(id);
+  });
+
+  assert.equal(f.repository.mergeDuplicates(f.alice.id), 1);
+
+  const memories = f.repository.list(f.alice.id);
+
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0]!.id, fixed.id);
+  assert.equal(memories[0]!.expiresAt, fixed.expiresAt);
+  assert.equal(memories[0]!.renewOnRecall, false);
+  assert.deepEqual(cleaned, [renewable.id]);
+});
+
+test('merge: conflicting fixed expirations are preserved', (t) => {
+  const f = storeFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+    2 * 86400000,
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'poire',
+    3 * 86400000,
+  );
+
+  f.db.prepare(
+    'UPDATE memories SET fact = ? WHERE id = ?',
+  ).run('la pomme', second.id);
+
+  assert.equal(f.repository.mergeDuplicates(f.alice.id), 0);
+  assert.equal(f.repository.list(f.alice.id).length, 2);
+});
+
+test('merge: permanent and fixed memories are not merged', (t) => {
+  const f = storeFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+    null, true,
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'poire',
+    2 * 86400000,
+  );
+
+  f.db.prepare(
+    'UPDATE memories SET fact = ? WHERE id = ?',
+  ).run('la pomme', second.id);
+
+  assert.equal(f.repository.mergeDuplicates(f.alice.id), 0);
+  assert.equal(f.repository.list(f.alice.id).length, 2);
+});
+
+test('merge: renewable memories keep latest expiration', (t) => {
+  const f = storeFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  f.advance(3600000);
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'poire',
+  );
+
+  f.db.prepare(
+    'UPDATE memories SET fact = ? WHERE id = ?',
+  ).run('la pomme', second.id);
+
+  assert.equal(f.repository.mergeDuplicates(f.alice.id), 1);
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.id, second.id);
+  assert.equal(memory.expiresAt, second.expiresAt);
+  assert.equal(memory.renewOnRecall, true);
+});
+
+test('merge: different facts are preserved', (t) => {
+  const f = storeFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'fruits aimes', 'pomme',
+  );
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'fruits aimes', 'poire',
+  );
+
+  assert.equal(f.repository.mergeDuplicates(f.alice.id), 0);
+  assert.equal(f.repository.list(f.alice.id).length, 2);
+});
+
+test('merge: profiles remain isolated', (t) => {
+  const f = storeFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  f.repository.rememberExplicit(
+    f.bob.id, 'fruit prefere', 'la pomme',
+  );
+
+  assert.equal(f.repository.mergeDuplicates(f.alice.id), 0);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+  assert.equal(f.repository.list(f.bob.id).length, 1);
+});
+
+test('merge: numeric memories are equivalent', (t) => {
+  const f = storeFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '1234',
+  );
+
+  f.db.prepare(
+    'UPDATE memories SET fact = ? WHERE id = ?',
+  ).run('sept, quatre, deux, neuf', second.id);
+
+  assert.equal(f.repository.mergeDuplicates(f.alice.id), 1);
+
+  const memories = f.repository.list(f.alice.id);
+
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0]!.fact, '7429');
+});
+

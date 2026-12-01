@@ -177,6 +177,119 @@ export class MemoryRepository {
 
     return removed;
   }
+  /**
+   * Fusion prudente des souvenirs equivalents.
+   * Les politiques explicites contradictoires restent intactes.
+   */
+  mergeDuplicates(profileId: string): number {
+    const removed = this.transaction(() => {
+      if (!this.policy(profileId)?.enabled)
+        return [] as string[];
+
+      const groups: MemoryFact[][] = [];
+
+      for (const memory of this.list(profileId)) {
+        const group = groups.find(
+          (items) => equivalentMemory(items[0]!, memory),
+        );
+
+        if (group)
+          group.push(memory);
+        else
+          groups.push([memory]);
+      }
+
+      const deleted: string[] = [];
+
+      for (const group of groups) {
+        if (group.length < 2) continue;
+
+        // Ne pas modifier automatiquement les souvenirs
+        // ayant fait l'objet d'une intervention administrative.
+        if (group.some((memory) => memory.origin === 'admin'))
+          continue;
+
+        const fixed = group.filter(
+          (memory) =>
+            memory.scope === 'temporary' &&
+            !memory.renewOnRecall,
+        );
+
+        const permanent = group.filter(
+          (memory) => memory.scope === 'durable',
+        );
+
+        // Ne pas arbitrer deux politiques explicites incompatibles.
+        if (fixed.length && permanent.length)
+          continue;
+
+        if (
+          new Set(fixed.map((memory) => memory.expiresAt)).size > 1
+        )
+          continue;
+
+        const candidates = fixed.length
+          ? fixed
+          : permanent.length
+            ? permanent
+            : group;
+
+        const keeper = [...candidates].sort(
+          (a, b) =>
+            (b.expiresAt ?? 0) - (a.expiresAt ?? 0) ||
+            b.updatedAt - a.updatedAt ||
+            a.id.localeCompare(b.id),
+        )[0]!;
+
+        const evidence = group.flatMap(
+          (memory) => memory.evidence,
+        );
+
+        const uniqueEvidence = [
+          ...new Map(
+            evidence.map((item) => [
+              JSON.stringify(item),
+              item,
+            ]),
+          ).values(),
+        ].slice(0, 32);
+
+        this.db.prepare(`
+          UPDATE memories
+          SET fact = ?, evidence = ?
+          WHERE id = ? AND profile_id = ?
+        `).run(
+          normalizedMemoryValue(keeper.topic, keeper.fact),
+          JSON.stringify(uniqueEvidence),
+          keeper.id,
+          profileId,
+        );
+
+        for (const memory of group) {
+          if (memory.id === keeper.id) continue;
+
+          this.db.prepare(`
+            DELETE FROM memories
+            WHERE id = ? AND profile_id = ?
+          `).run(memory.id, profileId);
+
+          deleted.push(memory.id);
+        }
+      }
+
+      if (deleted.length)
+        this.bump(profileId);
+
+      return deleted;
+    });
+
+    // Nettoyage des sauvegardes apres validation SQLite.
+    for (const id of removed)
+      this.onExpired?.(profileId, id);
+
+    return removed.length;
+  }
+
   list(profileId: string): MemoryFact[] {
     const rows = this.db
       .prepare(
