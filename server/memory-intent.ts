@@ -43,6 +43,15 @@ interpretee comme une demande de memorisation.
 Ne transforme pas une question de consultation
 en demande de memorisation.
 
+Pour change_retention, utilise uniquement
+un memoryId existant et mets topic et fact a null.
+Ne modifie jamais le contenu du souvenir.
+
+Si la personne demande explicitement de revenir
+a la duree par defaut ou renouvelable,
+utilise durationMs: null et permanent: false.
+Ne deduis jamais ce choix en l'absence de demande explicite.
+
 Ne deduis pas une duree permanente.
 Ne calcule aucune date d'expiration.
 durationMs doit representer uniquement une duree
@@ -124,7 +133,8 @@ export function validateMemoryIntent(
 
   if (v.intent === 'change_retention')
     return typeof v.memoryId === 'string' &&
-      (v.permanent || v.durationMs !== null);
+      v.topic === null &&
+      v.fact === null;
 
   return v.durationMs === null && !v.permanent;
 }

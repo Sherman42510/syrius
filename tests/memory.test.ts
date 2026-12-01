@@ -2820,3 +2820,118 @@ test('retention: permanent memory can become fixed temporary', (t) => {
   assert.equal(memory.expiresAt, 1_000_000 + 2 * 86400000);
   assert.equal(memory.renewOnRecall, false);
 });
+
+for (const scenario of [
+  {
+    label: 'fixed duration',
+    text: 'Garde mon nombre pendant quinze jours.',
+    durationMs: 15 * 86400000,
+    permanent: false,
+  },
+  {
+    label: 'permanent duration',
+    text: 'Garde mon nombre definitivement.',
+    durationMs: null,
+    permanent: true,
+  },
+  {
+    label: 'default renewable duration',
+    text: 'Remets mon nombre avec la duree par defaut.',
+    durationMs: null,
+    permanent: false,
+  },
+]) {
+  test(`semantic retention: ${scenario.label}`, async (t) => {
+    const f = await liveFixture(t);
+
+    const original = f.repository.rememberExplicit(
+      f.alice.id,
+      'nombre',
+      '7429',
+      2 * 86400000,
+    );
+
+    const args = {
+      topic: original.topic,
+      fact: original.fact,
+      durationMs: scenario.durationMs,
+      permanent: scenario.permanent,
+    };
+
+    f.memory.setIntentExtractor(async (input) => ({
+      intent: 'change_retention',
+      topic: null,
+      fact: null,
+      memoryId: original.id,
+      durationMs: scenario.durationMs,
+      permanent: scenario.permanent,
+      evidence: input.transcript,
+    }));
+
+    // Actualiser l'identite apres la creation du souvenir.
+    f.observe();
+
+    f.advance(700);
+    f.input('retention-request', scenario.text, 100, 600);
+    f.advance(100);
+
+    const request = await f.memory.rememberWhenReady(
+      f.scope,
+      args,
+    );
+
+    assert.equal(request.status, 'failed');
+
+    assert.equal(
+      f.repository.list(f.alice.id)[0]!.expiresAt,
+      original.expiresAt,
+    );
+
+    f.advance(500);
+    f.input(
+      'retention-assistant',
+      'Confirmez la memorisation.',
+      850, 1200, true,
+    );
+
+    f.advance(700);
+    f.input(
+      'retention-confirmation',
+      'Je confirme la memorisation.',
+      1400, 1900,
+    );
+
+    f.advance(100);
+
+    const result = await f.memory.rememberWhenReady(
+      f.scope,
+      args,
+    );
+
+    assert.equal(result.status, 'succeeded');
+
+    const memories = f.repository.list(f.alice.id);
+
+    assert.equal(memories.length, 1);
+    assert.equal(memories[0]!.id, original.id);
+    assert.equal(memories[0]!.fact, '7429');
+
+    assert.equal(
+      memories[0]!.scope,
+      scenario.permanent ? 'durable' : 'temporary',
+    );
+
+    assert.equal(
+      memories[0]!.renewOnRecall,
+      !scenario.permanent && scenario.durationMs === null,
+    );
+
+    assert.equal(
+      memories[0]!.expiresAt,
+      scenario.permanent
+        ? null
+        : memories[0]!.updatedAt +
+          (scenario.durationMs ?? 7 * 86400000),
+    );
+  });
+}

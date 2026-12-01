@@ -633,7 +633,7 @@ export class PersonalMemory {
       {
         name: 'memory__remember',
         description:
-          'Enregistrer immediatement un souvenir personnel sur demande explicite : retiens, garde en memoire, memorise. Ne jamais utiliser pour une simple conversation, un secret, un mot de passe ou une information appartenant a une autre personne. Sans duree precise, utiliser le delai temporaire du profil. Permanent uniquement sur demande explicite.',
+          "Enregistrer immediatement un souvenir personnel sur demande explicite : retiens, garde en memoire, memorise. Ne jamais utiliser pour une simple conversation, un secret, un mot de passe ou une information appartenant a une autre personne. Sans duree precise, utiliser le delai temporaire du profil. Permanent uniquement sur demande explicite. Pour modifier la duree d'un souvenir existant, consulte d'abord memory__recall, puis utilise memory__remember avec exactement son sujet et sa valeur existants et la nouvelle duree. Pour revenir a la duree par defaut, utilise durationMs null et permanent false sur demande explicite. Respecte toute demande de confirmation du serveur avant d'annoncer un succes.",
         parameters: {
           type: 'object',
           additionalProperties: false,
@@ -1152,6 +1152,7 @@ export class PersonalMemory {
   private pendingSemanticMemory: {
     scope: Scope;
     identity: Identity;
+    memoryId?: string;
     topic: string;
     fact: string;
     durationMs: number | null;
@@ -1235,13 +1236,21 @@ export class PersonalMemory {
         return toolFailure('Confirmation incompatible.');
 
       try {
-        const memory = this.repository.rememberExplicit(
-          identity.profileId,
-          pending.topic,
-          pending.fact,
-          pending.durationMs,
-          pending.permanent,
-        );
+        const memory = pending.memoryId
+          ? this.repository.changeRetention(
+              identity.profileId,
+              pending.memoryId,
+              identity.version,
+              pending.durationMs,
+              pending.permanent,
+            )
+          : this.repository.rememberExplicit(
+              identity.profileId,
+              pending.topic,
+              pending.fact,
+              pending.durationMs,
+              pending.permanent,
+            );
 
         this.lastExplicitMemoryAction = this.now();
         this.invalidate(identity.profileId);
@@ -1308,6 +1317,90 @@ export class PersonalMemory {
 
       return toolFailure(
         'Refus de memorisation respecte.',
+      );
+    }
+
+    if (intent.intent === 'change_retention') {
+      const memories = this.repository.list(identity.profileId);
+
+      const target = memories.find(
+        (memory) => memory.id === intent.memoryId,
+      );
+
+      if (!target)
+        return toolFailure('Souvenir cible introuvable.');
+
+      const candidates = memories.filter(
+        (memory) =>
+          this.commandContains(transcript, memory.topic),
+      );
+
+      if (
+        candidates.length !== 1 ||
+        candidates[0]!.id !== target.id
+      )
+        return toolFailure(
+          'Souvenir cible ambigu. Precisez son sujet.',
+        );
+
+      if (
+        input.topic !== target.topic ||
+        input.fact !== target.fact ||
+        input.durationMs !== intent.durationMs ||
+        input.permanent !== intent.permanent
+      )
+        return toolFailure(
+          'Modification de conservation non confirmee.',
+        );
+
+      const defaultRetention =
+        /\b(?:duree par defaut|delai par defaut|duree renouvelable)\b/u
+          .test(transcript);
+
+      const permanentRequested =
+        /\b(?:definitivement|indefiniment|pour toujours|de facon permanente)\b/u
+          .test(transcript);
+
+      if (
+        this.spokenMemoryDuration(transcript) !== input.durationMs ||
+        (input.permanent && !permanentRequested) ||
+        (
+          input.durationMs === null &&
+          !input.permanent &&
+          !defaultRetention
+        ) ||
+        (input.permanent && defaultRetention) ||
+        (input.durationMs !== null && defaultRetention)
+      )
+        return toolFailure('Nouvelle duree non verifiee.');
+
+      this.pendingSemanticMemory = {
+        scope: { ...scope },
+        identity,
+        memoryId: target.id,
+        topic: target.topic,
+        fact: target.fact,
+        durationMs: input.durationMs as number | null,
+        permanent: input.permanent,
+        requestedAt: this.now(),
+        expiresAt: this.now() + 60_000,
+      };
+
+      const duration = input.permanent
+        ? 'permanente'
+        : input.durationMs === null
+          ? this.repository.inactivityDays(identity.profileId) +
+            ' jours renouvelables'
+          : String(Number(input.durationMs) / 1000) +
+            ' secondes';
+
+      return toolFailure(
+        'Confirmation requise. Aucune modification effectuee. ' +
+        'Souvenir : ' + target.topic +
+        ', valeur : ' + target.fact +
+        ', nouvelle conservation : ' + duration +
+        '. Demandez : Je confirme la memorisation. ' +
+        'Puis rappelez memory__remember avec les memes arguments.',
       );
     }
 
