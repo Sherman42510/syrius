@@ -595,7 +595,13 @@ export class PersonalMemory {
 
     const latest = groups.at(-1);
 
-    if (!latest?.length) return null;
+    if (!latest?.length) {
+      this.logs?.write('info', 'memory',
+        'Verification commande vocale', {
+          reason: 'no_user_group',
+        });
+      return null;
+    }
 
     const rejectedIdentity = latest.filter(
       (fragment) => !same(fragment.identity, identity),
@@ -639,8 +645,14 @@ export class PersonalMemory {
           fragment.start < last.end &&
           fragment.end > first.start,
       )
-    )
+    ) {
+      this.logs?.write('info', 'memory',
+        'Verification commande vocale', {
+          reason: 'assistant_overlap',
+          fragments: latest.length,
+        });
       return null;
+    }
 
     const text = normalize(
       latest.map((fragment) => fragment.text).join('')
@@ -676,7 +688,13 @@ export class PersonalMemory {
       ),
     );
 
-    if (!text) return null;
+    if (!text) {
+      this.logs?.write('info', 'memory',
+        'Verification commande vocale', {
+          reason: 'no_verified_text',
+        });
+      return null;
+    }
 
     // Refuser les negations et formulations ambigues.
     if (/\b(ne|pas|jamais|sans|aucun|aucune|exemple|imagine|supposons|si)\b/u.test(text))
@@ -693,8 +711,15 @@ export class PersonalMemory {
     const forget =
       /^(?:oublie|supprime|efface|peux tu (?:oublier|supprimer|effacer))\b/u;
 
-    if (!(action === 'remember' ? remember : forget).test(command))
+    if (!(action === 'remember' ? remember : forget).test(command)) {
+      this.logs?.write('info', 'memory',
+        'Verification commande vocale', {
+          reason: 'command_prefix_mismatch',
+          action,
+          characters: command.length,
+        });
       return null;
+    }
 
     // Une demande globale ne doit pas passer
     // par la suppression individuelle.
@@ -1062,13 +1087,20 @@ export class PersonalMemory {
           'Memoire personnelle indisponible.',
         );
 
-      if (
-        identity &&
-        (
-          this.explicitMemoryIntent(scope, identity, 'remember') ||
-          Date.now() >= deadline
-        )
-      )
+      const command = identity
+        ? this.explicitMemoryIntent(scope, identity, 'remember')
+        : null;
+
+      const input = args && typeof args === 'object'
+        ? args as Record<string, unknown>
+        : null;
+
+      const complete =
+        command &&
+        typeof input?.fact === 'string' &&
+        this.commandContains(command, input.fact);
+
+      if (complete || Date.now() >= deadline)
         return this.remember(scope, args);
 
       await new Promise<void>(

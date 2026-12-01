@@ -1530,3 +1530,36 @@ for (const [spoken, fact, expected] of [
     );
   });
 }
+
+test('voice memory: waits for fact after recognized command', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(700);
+
+  f.input(
+    'partial-command',
+    'Retiens que mon nombre est ',
+    100,
+    400,
+  );
+
+  const pending = f.memory.rememberWhenReady(
+    f.scope,
+    {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    },
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+
+  f.input('remaining-fact', '7429.', 400, 600);
+
+  f.advance(100);
+
+  assert.equal((await pending).status, 'succeeded');
+  assert.equal(f.repository.list(f.alice.id)[0]!.fact, '7429');
+  assert.equal(f.repository.list(f.bob.id).length, 0);
+});
