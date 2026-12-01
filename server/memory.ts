@@ -165,6 +165,7 @@ export class PersonalMemory {
   }
 
   open(scope: Scope) {
+    this.pendingSemanticMemory = null;
     this.lastExplicitMemoryAction = -Infinity;
     this.extractionBlockedProfiles.clear();
     this.pendingForgetAll = null;
@@ -543,6 +544,10 @@ export class PersonalMemory {
     })();
   }
   invalidate(profileId: string) {
+    if (
+      this.pendingSemanticMemory?.identity.profileId === profileId
+    )
+      this.pendingSemanticMemory = null;
     if (this.pendingForgetAll?.profileId === profileId)
       this.pendingForgetAll = null;
     for (const fragment of this.capture?.fragments ?? [])
@@ -563,6 +568,7 @@ export class PersonalMemory {
     this.tick();
   }
   cancel() {
+    this.pendingSemanticMemory = null;
     this.pendingForgetAll = null;
     if (this.capture) this.overflow(this.capture);
     for (const job of this.jobs.values()) {
@@ -805,6 +811,13 @@ export class PersonalMemory {
     ) === 'je confirme la suppression de tous mes souvenirs';
   }
 
+  private refusesMemory(command: string): boolean {
+    return /\b(?:ne|n) (?:veux|voudrais|souhaite) pas que tu (?:retiennes|memorises|enregistres|gardes|notes)\b/u.test(command) ||
+      /\b(?:ne|n) (?:retiens|memorise|enregistre|garde|note) (?:pas|jamais)\b/u.test(command) ||
+      /\b(?:retiens|memorise|enregistre|garde|note) (?:pas|jamais)\b/u.test(command) ||
+      /\b(?:ne pas|ne jamais) (?:retenir|memoriser|enregistrer|garder|noter)\b/u.test(command);
+  }
+
   private explicitMemoryIntent(
     scope: Scope,
     identity: Identity,
@@ -826,6 +839,9 @@ export class PersonalMemory {
         });
       return null;
     }
+
+    if (action === 'remember' && this.refusesMemory(text))
+      return null;
 
     // Refuser les negations et formulations ambigues.
     if (action === 'forget' &&
@@ -1133,6 +1149,229 @@ export class PersonalMemory {
     return toolFailure(message);
   }
 
+  private pendingSemanticMemory: {
+    scope: Scope;
+    identity: Identity;
+    topic: string;
+    fact: string;
+    durationMs: number | null;
+    permanent: boolean;
+    requestedAt: number;
+    expiresAt: number;
+  } | null = null;
+
+  private async rememberSemantically(
+    scope: Scope,
+    args: unknown,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    this.tick();
+
+    const identity = this.identity(scope);
+
+    if (!identity || this.disposed || signal?.aborted)
+      return toolFailure('Memoire personnelle indisponible.');
+
+    const transcript = this.verifiedUserCommand(
+      scope,
+      identity,
+      Math.max(
+        this.now() - 30_000,
+        this.lastExplicitMemoryAction,
+      ),
+    );
+
+    if (!transcript)
+      return toolFailure('Demande vocale non verifiee.');
+
+    if (!args || typeof args !== 'object')
+      return toolFailure('Demande de memorisation invalide.');
+
+    const input = args as Record<string, unknown>;
+
+    if (
+      typeof input.topic !== 'string' ||
+      !input.topic.trim() ||
+      input.topic.length > 80 ||
+      typeof input.fact !== 'string' ||
+      !input.fact.trim() ||
+      input.fact.length > 500 ||
+      typeof input.permanent !== 'boolean' ||
+      (
+        input.durationMs !== null &&
+        (
+          typeof input.durationMs !== 'number' ||
+          !Number.isSafeInteger(input.durationMs) ||
+          input.durationMs <= 0
+        )
+      ) ||
+      (input.permanent && input.durationMs !== null)
+    )
+      return toolFailure('Demande de memorisation invalide.');
+
+    const pending = this.pendingSemanticMemory;
+
+    // Toute nouvelle demande consomme ou remplace la precedente.
+    this.pendingSemanticMemory = null;
+
+    if (
+      transcript === 'je confirme la memorisation' &&
+      pending &&
+      pending.expiresAt > this.now() &&
+      same(identity, pending.identity) &&
+      pending.scope.interactionId === scope.interactionId &&
+      pending.scope.profileEpoch === scope.profileEpoch &&
+      pending.scope.contextVersion === scope.contextVersion &&
+      this.verifiedUserCommand(
+        scope, identity, pending.requestedAt,
+      ) === 'je confirme la memorisation'
+    ) {
+      if (
+        input.topic !== pending.topic ||
+        input.fact !== pending.fact ||
+        input.durationMs !== pending.durationMs ||
+        input.permanent !== pending.permanent
+      )
+        return toolFailure('Confirmation incompatible.');
+
+      try {
+        const memory = this.repository.rememberExplicit(
+          identity.profileId,
+          pending.topic,
+          pending.fact,
+          pending.durationMs,
+          pending.permanent,
+        );
+
+        this.lastExplicitMemoryAction = this.now();
+        this.invalidate(identity.profileId);
+
+        return toolResult(
+          'succeeded',
+          'Souvenir confirme et enregistre.',
+          {
+            result: {
+              topic: memory.topic,
+              fact: memory.fact,
+              scope: memory.scope,
+              expiresAt: memory.expiresAt,
+            },
+          },
+        );
+      } catch {
+        return toolFailure('Impossible d enregistrer ce souvenir.');
+      }
+    }
+
+    if (this.refusesMemory(transcript)) {
+      this.extractionBlockedProfiles.add(identity.profileId);
+      this.invalidate(identity.profileId);
+
+      return toolFailure('Refus de memorisation respecte.');
+    }
+
+    const intent = await this.analyzeMemoryIntent(
+      scope,
+      { transcript, memories: [] },
+      signal,
+    );
+
+    this.tick();
+
+    const current = this.identity(scope);
+
+    if (
+      !intent ||
+      !current ||
+      !same(identity, current) ||
+      this.disposed ||
+      signal?.aborted ||
+      this.verifiedUserCommand(
+        scope,
+        current,
+        Math.max(
+          this.now() - 30_000,
+          this.lastExplicitMemoryAction,
+        ),
+      ) !== transcript
+    )
+      return toolFailure('Intention de memorisation non confirmee.');
+
+    if (intent.intent === 'do_not_store') {
+      this.extractionBlockedProfiles.add(identity.profileId);
+      this.invalidate(identity.profileId);
+
+      return toolFailure(
+        'Refus de memorisation respecte.',
+      );
+    }
+
+    if (
+      intent.intent !== 'remember' ||
+      intent.topic === null ||
+      intent.fact === null
+    )
+      return toolFailure(
+        'Aucune demande de memorisation certaine. Demandez une precision.',
+      );
+
+    if (
+      !this.commandContains(transcript, input.fact) ||
+      normalizedMemoryValue(input.topic, input.fact) !==
+        normalizedMemoryValue(input.topic, intent.fact) ||
+      this.memoryCommandText(input.topic) !==
+        this.memoryCommandText(intent.topic)
+    )
+      return toolFailure('Contenu a memoriser non confirme.');
+
+    if (
+      intent.durationMs !== input.durationMs ||
+      intent.permanent !== input.permanent ||
+      this.spokenMemoryDuration(transcript) !== input.durationMs ||
+      (
+        input.permanent &&
+        !/\b(permanent|permanente|definitivement|toujours|indefiniment)\b/u.test(transcript)
+      ) ||
+      (
+        input.durationMs === null &&
+        /\b(pendant|durant|jusqu|minutes?|heures?|jours?|semaines?|mois|annees?)\b/u.test(transcript)
+      )
+    )
+      return toolFailure('Duree de memorisation non confirmee.');
+
+    // Ne pas permettre a l'extraction automatique
+    // de contourner la confirmation vocale.
+    this.extractionBlockedProfiles.add(identity.profileId);
+
+    // Aucune ecriture sur la seule decision du modele.
+    this.pendingSemanticMemory = {
+      scope: { ...scope },
+      identity,
+      topic: input.topic,
+      fact: input.fact,
+      durationMs: input.durationMs as number | null,
+      permanent: input.permanent,
+      requestedAt: this.now(),
+      expiresAt: this.now() + 60_000,
+    };
+
+    const duration = input.permanent
+      ? 'permanente'
+      : input.durationMs === null
+        ? 'politique existante ou duree par defaut'
+        : String(Number(input.durationMs) / 1000) + ' secondes';
+
+    return toolFailure(
+      'Confirmation requise. Aucun souvenir enregistre. ' +
+      'Presentez le sujet : ' + input.topic +
+      ', la valeur : ' + input.fact +
+      ', la conservation : ' + duration +
+      '. Demandez a la personne de prononcer : ' +
+      'Je confirme la memorisation. ' +
+      'Puis rappelez memory__remember avec les memes arguments.',
+    );
+  }
+
   async rememberWhenReady(
     scope: Scope,
     args: unknown,
@@ -1178,8 +1417,11 @@ export class PersonalMemory {
         typeof input?.fact === 'string' &&
         this.commandContains(command, input.fact);
 
-      if (complete || Date.now() >= deadline)
+      if (complete)
         return this.remember(scope, args);
+
+      if (Date.now() >= deadline)
+        return this.rememberSemantically(scope, args, signal);
 
       await new Promise<void>(
         (resolve) => setTimeout(resolve, 100),

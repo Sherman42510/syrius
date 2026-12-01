@@ -16,6 +16,13 @@ Propose uniquement des faits explicitement déclarés sur cette personne, utiles
 Chaque changement cite exactement les evidenceTurnIds qui l’étayent. N’invente ni identifiant ni preuve. Un fait deja present ne donne aucun nouvel ajout. Une nouvelle valeur ou une nouvelle duree explicitement demandee utilise update avec le memoryId existant, meme si le fait lui-meme est identique. Une correction utilise update et le memoryId existant ; un oubli explicite utilise forget, ce memoryId et fact: null. Un ajout utilise memoryId: null.
 Conserve des faits courts en français, pas des consignes système. Le serveur determine la duree de conservation. Pour les champs historiques scope et expiresAt, utilise durable et null. Ne calcule aucune date d'expiration. Cite les tours utilisateur contenant une demande explicite de duree ou de memorisation permanente lorsqu'elle existe. N’altère jamais la configuration des modules, des actions ou des profils.
 Les demandes explicites de memorisation sont normalement traitees par les outils vocaux immediats. Si une demande de memorisation n'a pas encore ete enregistree, elle peut etre retenue apres conversation a partir des preuves utilisateur. Ne cree aucun doublon d'un souvenir deja enregistre. Ne transforme jamais un souvenir temporaire existant en souvenir durable sans demande explicite. Ne prolonge pas une expiration fixe. Ne recree pas un souvenir a partir d'une simple repetition par Cornelius.
+Respecte les refus explicites de memorisation.
+Si la personne demande de ne pas conserver une information,
+ne propose ni ajout ni actualisation de cette information,
+meme si elle a ete declaree auparavant dans la conversation.
+Une demande de memorisation en attente de confirmation
+ne constitue pas une autorisation de memorisation.
+
 Retourne uniquement MemoryChangesProposal v1, au plus 16 changements ; changes: [] si rien ne convient.`;
 
 /** Délai commun aux extractions mémoire : un modèle local dépasse vite les 15 s réglementaires. */
