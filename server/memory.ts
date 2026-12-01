@@ -697,7 +697,12 @@ export class PersonalMemory {
     }
 
     // Refuser les negations et formulations ambigues.
-    if (/\b(ne|pas|jamais|sans|aucun|aucune|exemple|imagine|supposons|si)\b/u.test(text))
+    if (action === 'forget' &&
+        /\b(ne|pas|jamais|sans|aucun|aucune|exemple|imagine|supposons|si)\b/u.test(text))
+      return null;
+
+    if (action === 'remember' &&
+        /\b(exemple|imagine|supposons)\b/u.test(text))
       return null;
 
     const command = text.replace(
@@ -706,10 +711,24 @@ export class PersonalMemory {
     );
 
     const remember =
-      /^(?:retiens|memorise|enregistre|sauvegarde|note|souviens toi|rappelle toi|garde(?: en memoire)?|(?:peux tu|pourrais tu) (?:retenir|memoriser|enregistrer|sauvegarder|noter|garder)|(?:je veux|je voudrais|j aimerais) que tu (?:retiennes|memorises|enregistres|sauvegardes|notes|gardes))\b/u;
+      /^(?:retiens|memorise|enregistre|sauvegarde|note|souviens toi|rappelle toi|garde|(?:est ce que tu peux|peux tu|pourrais tu|tu peux|tu pourrais|tu veux bien|veux tu bien) (?:retenir|memoriser|enregistrer|sauvegarder|noter|garder|te souvenir|t en souvenir)|(?:je veux|je voudrais|j aimerais|je souhaiterais) que tu (?:retiennes|memorises|enregistres|sauvegardes|notes|gardes|te souviennes|t en souviennes)|(?:il faut|il faudrait) que tu (?:retiennes|memorises|enregistres|sauvegardes|gardes|te souviennes))\b/u;
 
     const forget =
       /^(?:oublie|supprime|efface|peux tu (?:oublier|supprimer|effacer))\b/u;
+
+    if (action === 'remember') {
+      const match = command.match(remember);
+
+      if (match) {
+        const rest = command.slice(match[0].length).trim();
+
+        if (/^(?:ne|pas|jamais|sans|aucun|aucune|si)\b/u.test(rest))
+          return null;
+
+        if (/\b(?:ne pas|ne jamais)\b/u.test(match[0]))
+          return null;
+      }
+    }
 
     if (!(action === 'remember' ? remember : forget).test(command)) {
       this.logs?.write('info', 'memory',
