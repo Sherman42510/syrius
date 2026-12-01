@@ -1,3 +1,8 @@
+import {
+  frenchInteger,
+  normalizeMemoryNumber,
+  normalizedMemoryValue,
+} from './memory-normalization.js';
 import { randomUUID } from 'node:crypto';
 import type {
   InputTranscriptDeltaEvent,
@@ -758,92 +763,6 @@ export class PersonalMemory {
       .trim();
   }
 
-  private frenchInteger(value: string): number | null {
-    const units = [
-      'zero', 'un', 'deux', 'trois', 'quatre', 'cinq',
-      'six', 'sept', 'huit', 'neuf', 'dix', 'onze',
-      'douze', 'treize', 'quatorze', 'quinze', 'seize',
-      'dix sept', 'dix huit', 'dix neuf',
-    ];
-
-    const tens = [
-      '', '', 'vingt', 'trente', 'quarante',
-      'cinquante', 'soixante',
-    ];
-
-    const under100 = (n: number): string => {
-      if (n < 20) return units[n]!;
-
-      if (n < 70) {
-        const ten = tens[Math.floor(n / 10)]!;
-        const unit = n % 10;
-        return unit === 0 ? ten
-          : unit === 1 ? ten + ' et un'
-          : ten + ' ' + units[unit];
-      }
-
-      if (n < 80)
-        return 'soixante ' +
-          (n === 71 ? 'et onze' : units[n - 60]);
-
-      if (n === 80) return 'quatre vingts';
-
-      return 'quatre vingt ' + units[n - 80];
-    };
-
-    const under1000 = (n: number): string => {
-      if (n < 100) return under100(n);
-
-      const hundred = Math.floor(n / 100);
-      const rest = n % 100;
-
-      const head = hundred === 1
-        ? 'cent'
-        : units[hundred] + (rest === 0 ? ' cents' : ' cent');
-
-      return rest === 0
-        ? head
-        : head + ' ' + under100(rest);
-    };
-
-    const text = this.memoryCommandText(value);
-
-    if (/^\d+$/u.test(text)) {
-      const n = Number(text);
-      return Number.isSafeInteger(n) ? n : null;
-    }
-
-    const parts = text.split(' mille');
-
-    if (parts.length > 2) return null;
-
-    const parseSmall = (word: string): number | null => {
-      for (let n = 0; n < 1000; n++) {
-        if (under1000(n) === word) return n;
-      }
-      return null;
-    };
-
-    if (text === 'mille') return 1000;
-
-    if (text.startsWith('mille ')) {
-      const rest = parseSmall(text.slice(6));
-      return rest !== null ? 1000 + rest : null;
-    }
-
-    if (parts.length === 2) {
-      const high = parseSmall(parts[0]!.trim());
-      const tail = parts[1]!.trim();
-      const low = tail ? parseSmall(tail) : 0;
-
-      return high !== null && high > 0 && low !== null
-        ? high * 1000 + low
-        : null;
-    }
-
-    return parseSmall(text);
-  }
-
   private commandContains(command: string, value: string): boolean {
     const target = this.memoryCommandText(value);
 
@@ -852,7 +771,21 @@ export class PersonalMemory {
     if ((` ${command} `).includes(` ${target} `))
       return true;
 
-    const number = this.frenchInteger(target);
+    const sequence = normalizeMemoryNumber(value);
+
+    if (sequence !== null) {
+      const candidates = command.match(
+        /\b(?:(?:zero|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|\d+)(?: |$))+/gu,
+      ) ?? [];
+
+      if (candidates.some(
+        (candidate) =>
+          normalizeMemoryNumber(candidate.trim()) === sequence,
+      ))
+        return true;
+    }
+
+    const number = frenchInteger(target);
 
     if (number === null) return false;
 
@@ -869,7 +802,7 @@ export class PersonalMemory {
         ? text.replace(/ /gu, '')
         : text;
 
-      return this.frenchInteger(normalized) === number;
+      return frenchInteger(normalized) === number;
     });
   }
 
@@ -1205,7 +1138,7 @@ export class PersonalMemory {
       const memory = this.repository.rememberExplicit(
         identity.profileId,
         input.topic,
-        input.fact,
+        normalizedMemoryValue(input.topic, input.fact),
         input.durationMs as number | null,
         input.permanent,
       );

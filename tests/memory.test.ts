@@ -1934,3 +1934,63 @@ test('deduplication: renewable memory renews on explicit storage', (t) => {
   assert.equal(second.expiresAt, 1_000_000 + 3600000 + 7 * 86400000);
 });
 
+
+test('normalization: preferred fruit with or without article', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit préféré', 'pomme',
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit préféré', 'la pomme',
+    2 * 86400000,
+  );
+
+  assert.equal(first.id, second.id);
+  assert.equal(second.renewOnRecall, false);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+for (const spoken of [
+  '7429',
+  '7 429',
+  'sept mille quatre cent vingt-neuf',
+  'sept, quatre, deux, neuf',
+  'sept quatre deux neuf',
+]) {
+  test(`normalization: stored number ${spoken}`, (t) => {
+    const f = storeFixture(t);
+
+    const memory = f.repository.rememberExplicit(
+      f.alice.id, 'nombre', spoken,
+    );
+
+    assert.equal(memory.fact, '7429');
+  });
+}
+
+test('normalization: leading zeros are preserved', (t) => {
+  const f = storeFixture(t);
+
+  const memory = f.repository.rememberExplicit(
+    f.alice.id, 'suite de chiffres', 'zero sept quatre deux neuf',
+  );
+
+  assert.equal(memory.fact, '07429');
+});
+
+test('normalization: different fruits remain independent', (t) => {
+  const f = storeFixture(t);
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'fruits aimes', 'pomme',
+  );
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'fruits aimes', 'poire',
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 2);
+});
+

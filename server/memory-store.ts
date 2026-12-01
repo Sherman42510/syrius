@@ -1,3 +1,7 @@
+import {
+  equivalentMemory,
+  normalizedMemoryValue,
+} from './memory-normalization.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type {
@@ -272,19 +276,12 @@ export class MemoryRepository {
 
       const now = this.now();
 
-      const canonical = (value: string) =>
-        value.normalize('NFD')
-          .replace(/\p{M}/gu, '')
-          .toLocaleLowerCase('fr')
-          .replace(/\s+/gu, ' ')
-          .trim();
+      fact = normalizedMemoryValue(topic, fact);
 
       const memories = this.list(profileId);
 
       const matches = memories.filter(
-        (m) =>
-          canonical(m.topic) === canonical(topic) &&
-          canonical(m.fact) === canonical(fact),
+        (m) => equivalentMemory(m, { topic, fact }),
       );
 
       if (matches.length > 1)
