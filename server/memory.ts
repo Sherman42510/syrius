@@ -135,11 +135,44 @@ export class PersonalMemory {
     const policy = this.repository.policy(profileId);
     return policy?.enabled ? { profileId, version: policy.version } : null;
   }
+  private mergeProfileDuplicates(profileId: string): void {
+    try {
+      const removed = this.repository.mergeDuplicates(profileId);
+
+      if (!removed) return;
+
+      this.invalidate(profileId);
+
+      this.logs?.write(
+        'info',
+        'memory',
+        'Fusion des souvenirs equivalents',
+        { removed },
+      );
+    } catch {
+      this.logs?.write(
+        'warn',
+        'memory',
+        'Fusion des souvenirs non confirmee',
+      );
+    }
+  }
+
   open(scope: Scope) {
     this.lastExplicitMemoryAction = -Infinity;
     this.extractionBlockedProfiles.clear();
     this.pendingForgetAll = null;
     if (this.disposed) return;
+
+    // Fusion avant la capture pour ne pas perdre
+    // les premieres paroles de la nouvelle conversation.
+    this.capture = null;
+
+    const identity = this.identity(scope);
+
+    if (identity)
+      this.mergeProfileDuplicates(identity.profileId);
+
     this.capture = {
       scope: { ...scope },
       offeredAt: this.now(),
@@ -388,6 +421,9 @@ export class PersonalMemory {
         ]);
         if (!abort.signal.aborted && !this.disposed && !this.controller.isOpenAIBlocked()) {
           const applied = this.repository.apply(batch, proposal, turns);
+
+          if (applied)
+            this.mergeProfileDuplicates(batch.profileId);
           this.logs?.write(applied ? 'info' : 'warn', 'memory', 'Extraction mémoire terminée', {
             interactionId: batch.interactionId,
             status: applied ? 'applied' : 'rejected',
@@ -1144,6 +1180,7 @@ export class PersonalMemory {
       );
 
       this.lastExplicitMemoryAction = this.now();
+      this.mergeProfileDuplicates(identity.profileId);
       this.invalidate(identity.profileId);
 
       return toolResult(

@@ -2294,3 +2294,99 @@ test('merge: numeric memories are equivalent', (t) => {
   assert.equal(memories[0]!.fact, '7429');
 });
 
+
+test('merge integration: recognized profile at conversation opening', async (t) => {
+  const f = await liveFixture(t);
+
+  const called: string[] = [];
+
+  const original = f.repository.mergeDuplicates.bind(
+    f.repository,
+  );
+
+  f.repository.mergeDuplicates = (profileId: string) => {
+    called.push(profileId);
+    return original(profileId);
+  };
+
+  f.memory.open(f.scope);
+
+  assert.deepEqual(called, [f.alice.id]);
+});
+
+test('merge integration: anonymous profile is not processed', async (t) => {
+  const f = await liveFixture(t, { anonymous: true });
+
+  const called: string[] = [];
+
+  f.repository.mergeDuplicates = (profileId: string) => {
+    called.push(profileId);
+    return 0;
+  };
+
+  f.memory.open(f.scope);
+
+  assert.deepEqual(called, []);
+});
+
+test('merge integration: successful voice storage triggers merging', async (t) => {
+  const f = await liveFixture(t);
+
+  const called: string[] = [];
+
+  const original = f.repository.mergeDuplicates.bind(
+    f.repository,
+  );
+
+  f.repository.mergeDuplicates = (profileId: string) => {
+    called.push(profileId);
+    return original(profileId);
+  };
+
+  f.advance(700);
+
+  f.input(
+    'remember-number',
+    'Retiens mon nombre 7429.',
+    100,
+    600,
+  );
+
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    },
+  );
+
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(called, [f.alice.id]);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('merge integration: rejected voice storage does not trigger merging', async (t) => {
+  const f = await liveFixture(t);
+
+  const called: string[] = [];
+
+  f.repository.mergeDuplicates = (profileId: string) => {
+    called.push(profileId);
+    return 0;
+  };
+
+  const result = f.memory.remember(f.scope, {
+    topic: 'nombre',
+    fact: '7429',
+    durationMs: null,
+    permanent: false,
+  });
+
+  assert.equal(result.status, 'failed');
+  assert.deepEqual(called, []);
+});
+
