@@ -367,6 +367,90 @@ export class MemoryRepository {
     });
   }
   /** Enregistrement explicite, sans attendre la fin de conversation. */
+  /**
+   * Modifie uniquement la conservation d'un souvenir existant.
+   * Le contenu, le sujet et l'identifiant restent inchanges.
+   */
+  changeRetention(
+    profileId: string,
+    memoryId: string,
+    version: number,
+    durationMs: number | null,
+    permanent: boolean,
+  ): MemoryFact {
+    return this.transaction(() => {
+      const policy = this.requireVersion(profileId, version);
+
+      if (!policy.enabled)
+        throw new MemoryError('Memoire non autorisee.', 403);
+
+      const memory = this.list(profileId).find(
+        (item) => item.id === memoryId,
+      );
+
+      if (!memory)
+        throw new MemoryError('Souvenir introuvable.', 404);
+
+      if (permanent && durationMs !== null)
+        throw new MemoryError('Duree incompatible.');
+
+      if (
+        durationMs !== null &&
+        (
+          !Number.isSafeInteger(durationMs) ||
+          durationMs <= 0
+        )
+      )
+        throw new MemoryError('Duree invalide.');
+
+      const now = this.now();
+
+      const scope = permanent
+        ? 'durable'
+        : 'temporary';
+
+      const renew = !permanent && durationMs === null;
+
+      const expiresAt = permanent
+        ? null
+        : now + (
+            durationMs ??
+            this.inactivityDays(profileId) * 86400000
+          );
+
+      if (
+        expiresAt !== null &&
+        (
+          !Number.isSafeInteger(expiresAt) ||
+          expiresAt > 8640000000000000
+        )
+      )
+        throw new MemoryError('Expiration invalide.');
+
+      this.db.prepare(`
+        UPDATE memories
+        SET scope = ?,
+            expires_at = ?,
+            renew_on_recall = ?,
+            updated_at = ?
+        WHERE id = ? AND profile_id = ?
+      `).run(
+        scope,
+        expiresAt,
+        Number(renew),
+        now,
+        memoryId,
+        profileId,
+      );
+
+      this.bump(profileId);
+
+      return this.list(profileId).find(
+        (item) => item.id === memoryId,
+      )!;
+    });
+  }
+
   rememberExplicit(
     profileId: string,
     topic: string,

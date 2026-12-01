@@ -2663,3 +2663,160 @@ test('voice: French spoken integer 7429 is stored directly', async (t) => {
   assert.equal(memories[0]!.fact, '7429');
   assert.equal(memories[0]!.renewOnRecall, true);
 });
+
+test('retention: change existing memory without changing its content', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const memory = f.repository.changeRetention(
+    f.alice.id,
+    first.id,
+    f.repository.policy(f.alice.id)!.version,
+    15 * 86400000,
+    false,
+  );
+
+  assert.equal(memory.id, first.id);
+  assert.equal(memory.topic, first.topic);
+  assert.equal(memory.fact, '7429');
+  assert.equal(memory.createdAt, first.createdAt);
+  assert.deepEqual(memory.evidence, first.evidence);
+  assert.equal(memory.expiresAt, 1_000_000 + 15 * 86400000);
+  assert.equal(memory.renewOnRecall, false);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('retention: convert temporary memory to permanent', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const memory = f.repository.changeRetention(
+    f.alice.id,
+    first.id,
+    f.repository.policy(f.alice.id)!.version,
+    null,
+    true,
+  );
+
+  assert.equal(memory.id, first.id);
+  assert.equal(memory.scope, 'durable');
+  assert.equal(memory.expiresAt, null);
+  assert.equal(memory.renewOnRecall, false);
+});
+
+test('retention: restore default renewable duration', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429', null, true,
+  );
+
+  const memory = f.repository.changeRetention(
+    f.alice.id,
+    first.id,
+    f.repository.policy(f.alice.id)!.version,
+    null,
+    false,
+  );
+
+  assert.equal(memory.id, first.id);
+  assert.equal(memory.scope, 'temporary');
+  assert.equal(memory.expiresAt, 1_000_000 + 7 * 86400000);
+  assert.equal(memory.renewOnRecall, true);
+});
+
+test('retention: another profile cannot change memory', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  assert.throws(() =>
+    f.repository.changeRetention(
+      f.bob.id,
+      first.id,
+      f.repository.policy(f.bob.id)!.version,
+      null,
+      true,
+    ),
+  );
+
+  assert.deepEqual(
+    f.repository.list(f.alice.id)[0],
+    first,
+  );
+});
+
+test('retention: obsolete policy version is rejected', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  assert.throws(() =>
+    f.repository.changeRetention(
+      f.alice.id,
+      first.id,
+      0,
+      null,
+      true,
+    ),
+  );
+
+  assert.deepEqual(
+    f.repository.list(f.alice.id)[0],
+    first,
+  );
+});
+
+test('retention: conflicting duration is rejected', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  assert.throws(() =>
+    f.repository.changeRetention(
+      f.alice.id,
+      first.id,
+      f.repository.policy(f.alice.id)!.version,
+      86400000,
+      true,
+    ),
+  );
+
+  assert.deepEqual(
+    f.repository.list(f.alice.id)[0],
+    first,
+  );
+});
+
+test('retention: permanent memory can become fixed temporary', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429', null, true,
+  );
+
+  const memory = f.repository.changeRetention(
+    f.alice.id,
+    first.id,
+    f.repository.policy(f.alice.id)!.version,
+    2 * 86400000,
+    false,
+  );
+
+  assert.equal(memory.id, first.id);
+  assert.equal(memory.scope, 'temporary');
+  assert.equal(memory.expiresAt, 1_000_000 + 2 * 86400000);
+  assert.equal(memory.renewOnRecall, false);
+});
