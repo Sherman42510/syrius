@@ -5,6 +5,7 @@ import {
   type MemoryIntentExtractor,
 } from './memory-intent.js';
 import {
+  memoryFactKey,
   frenchInteger,
   normalizeMemoryNumber,
   normalizedMemoryValue,
@@ -465,8 +466,25 @@ export class PersonalMemory {
       )
         return null;
 
-      return checkedMemoryIntent(result, request);
-    } catch {
+      const checked = checkedMemoryIntent(result, request);
+
+      console.info('[MEMORY-SEMANTIC]', JSON.stringify({
+        stage: 'classification',
+        valid: checked !== null,
+        intent: checked?.intent ?? null,
+      }));
+
+      return checked;
+    } catch (error) {
+      console.warn('[MEMORY-SEMANTIC]', JSON.stringify({
+        stage: 'provider_error',
+        name: error instanceof Error ? error.name : 'unknown',
+        status: typeof error === 'object' && error !== null &&
+          'status' in error && typeof error.status === 'number'
+          ? error.status : null,
+        aborted: abort.signal.aborted,
+      }));
+
       return null;
     } finally {
       clearTimeout(timeout);
@@ -1171,7 +1189,7 @@ export class PersonalMemory {
     const identity = this.identity(scope);
 
     if (!identity || this.disposed || signal?.aborted)
-      return toolFailure('Memoire personnelle indisponible.');
+      return this.memoryDiagnosticFailure('semantic_validation', 'Memoire personnelle indisponible.');
 
     const transcript = this.verifiedUserCommand(
       scope,
@@ -1183,10 +1201,10 @@ export class PersonalMemory {
     );
 
     if (!transcript)
-      return toolFailure('Demande vocale non verifiee.');
+      return this.memoryDiagnosticFailure('semantic_validation', 'Demande vocale non verifiee.');
 
     if (!args || typeof args !== 'object')
-      return toolFailure('Demande de memorisation invalide.');
+      return this.memoryDiagnosticFailure('semantic_validation', 'Demande de memorisation invalide.');
 
     const input = args as Record<string, unknown>;
 
@@ -1208,7 +1226,7 @@ export class PersonalMemory {
       ) ||
       (input.permanent && input.durationMs !== null)
     )
-      return toolFailure('Demande de memorisation invalide.');
+      return this.memoryDiagnosticFailure('semantic_validation', 'Demande de memorisation invalide.');
 
     const pending = this.pendingSemanticMemory;
 
@@ -1233,7 +1251,7 @@ export class PersonalMemory {
         input.durationMs !== pending.durationMs ||
         input.permanent !== pending.permanent
       )
-        return toolFailure('Confirmation incompatible.');
+        return this.memoryDiagnosticFailure('semantic_validation', 'Confirmation incompatible.');
 
       try {
         const memory = pending.memoryId
@@ -1268,7 +1286,7 @@ export class PersonalMemory {
           },
         );
       } catch {
-        return toolFailure('Impossible d enregistrer ce souvenir.');
+        return this.memoryDiagnosticFailure('semantic_validation', 'Impossible d enregistrer ce souvenir.');
       }
     }
 
@@ -1276,7 +1294,7 @@ export class PersonalMemory {
       this.extractionBlockedProfiles.add(identity.profileId);
       this.invalidate(identity.profileId);
 
-      return toolFailure('Refus de memorisation respecte.');
+      return this.memoryDiagnosticFailure('semantic_validation', 'Refus de memorisation respecte.');
     }
 
     // Bloquer l'extraction avant l'appel asynchrone.
@@ -1309,15 +1327,13 @@ export class PersonalMemory {
         ),
       ) !== transcript
     )
-      return toolFailure('Intention de memorisation non confirmee.');
+      return this.memoryDiagnosticFailure('semantic_validation', 'Intention de memorisation non confirmee.');
 
     if (intent.intent === 'do_not_store') {
       this.extractionBlockedProfiles.add(identity.profileId);
       this.invalidate(identity.profileId);
 
-      return toolFailure(
-        'Refus de memorisation respecte.',
-      );
+      return this.memoryDiagnosticFailure('semantic_validation', 'Refus de memorisation respecte.');
     }
 
     if (intent.intent === 'change_retention') {
@@ -1328,7 +1344,7 @@ export class PersonalMemory {
       );
 
       if (!target)
-        return toolFailure('Souvenir cible introuvable.');
+        return this.memoryDiagnosticFailure('semantic_validation', 'Souvenir cible introuvable.');
 
       const candidates = memories.filter(
         (memory) =>
@@ -1339,9 +1355,7 @@ export class PersonalMemory {
         candidates.length !== 1 ||
         candidates[0]!.id !== target.id
       )
-        return toolFailure(
-          'Souvenir cible ambigu. Precisez son sujet.',
-        );
+        return this.memoryDiagnosticFailure('semantic_validation', 'Souvenir cible ambigu. Precisez son sujet.');
 
       if (
         input.topic !== target.topic ||
@@ -1349,9 +1363,7 @@ export class PersonalMemory {
         input.durationMs !== intent.durationMs ||
         input.permanent !== intent.permanent
       )
-        return toolFailure(
-          'Modification de conservation non confirmee.',
-        );
+        return this.memoryDiagnosticFailure('semantic_validation', 'Modification de conservation non confirmee.');
 
       const defaultRetention =
         /\b(?:duree par defaut|delai par defaut|duree renouvelable)\b/u
@@ -1372,7 +1384,7 @@ export class PersonalMemory {
         (input.permanent && defaultRetention) ||
         (input.durationMs !== null && defaultRetention)
       )
-        return toolFailure('Nouvelle duree non verifiee.');
+        return this.memoryDiagnosticFailure('semantic_validation', 'Nouvelle duree non verifiee.');
 
       this.pendingSemanticMemory = {
         scope: { ...scope },
@@ -1409,18 +1421,16 @@ export class PersonalMemory {
       intent.topic === null ||
       intent.fact === null
     )
-      return toolFailure(
-        'Aucune demande de memorisation certaine. Demandez une precision.',
-      );
+      return this.memoryDiagnosticFailure('semantic_validation', 'Aucune demande de memorisation certaine. Demandez une precision.');
 
     if (
       !this.commandContains(transcript, input.fact) ||
-      normalizedMemoryValue(input.topic, input.fact) !==
-        normalizedMemoryValue(input.topic, intent.fact) ||
+      memoryFactKey(input.topic, input.fact) !==
+        memoryFactKey(input.topic, intent.fact) ||
       this.memoryCommandText(input.topic) !==
         this.memoryCommandText(intent.topic)
     )
-      return toolFailure('Contenu a memoriser non confirme.');
+      return this.memoryDiagnosticFailure('semantic_validation', 'Contenu a memoriser non confirme.');
 
     if (
       intent.durationMs !== input.durationMs ||
@@ -1435,7 +1445,7 @@ export class PersonalMemory {
         /\b(pendant|durant|jusqu|minutes?|heures?|jours?|semaines?|mois|annees?)\b/u.test(transcript)
       )
     )
-      return toolFailure('Duree de memorisation non confirmee.');
+      return this.memoryDiagnosticFailure('semantic_validation', 'Duree de memorisation non confirmee.');
 
     // Ne pas permettre a l'extraction automatique
     // de contourner la confirmation vocale.

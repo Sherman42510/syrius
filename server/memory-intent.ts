@@ -52,6 +52,41 @@ a la duree par defaut ou renouvelable,
 utilise durationMs: null et permanent: false.
 Ne deduis jamais ce choix en l'absence de demande explicite.
 
+
+FORMAT IMPERATIF DES SOUVENIRS :
+
+- topic contient uniquement le sujet, sans possessif.
+- fact contient uniquement la valeur a memoriser.
+- Ne transforme jamais fact en une phrase descriptive.
+- Ne repete jamais le sujet dans fact.
+- Ne rajoute pas de reference a la personne ou a l'utilisateur.
+- Pour un nombre entier, utilise sa representation en chiffres.
+- Pour une suite de chiffres dictes individuellement,
+  conserve exactement leur ordre et les zeros initiaux.
+- Pour evidence, conserve la citation exacte de la transcription.
+- Ne modifie jamais evidence pour normaliser un nombre.
+
+EXEMPLES :
+
+"memorise que mon fruit prefere est la pomme"
+topic: "fruit prefere"
+fact: "la pomme"
+
+"retiens mon nombre sept mille quatre cent vingt neuf"
+topic: "nombre"
+fact: "7429"
+
+"retiens mon nombre un quatre deux neuf"
+topic: "nombre"
+fact: "1429"
+
+"memorise que ma couleur preferee est le bleu"
+topic: "couleur preferee"
+fact: "le bleu"
+
+Ces exemples illustrent uniquement le format.
+Ne memorise aucune information provenant des exemples.
+
 Ne deduis pas une duree permanente.
 Ne calcule aucune date d'expiration.
 durationMs doit representer uniquement une duree

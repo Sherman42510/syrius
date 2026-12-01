@@ -3031,3 +3031,107 @@ for (const scenario of [
     }
   });
 }
+
+for (const scenario of [
+  {
+    label: 'fruit with different article and accents',
+    text: 'Mon fruit prefere est la pomme, je compte sur toi pour t en souvenir.',
+    topic: 'fruit préféré',
+    fact: 'pomme',
+    extractedTopic: 'fruit prefere',
+    extractedFact: 'la pomme',
+  },
+  {
+    label: 'full spoken integer',
+    text: 'Tu pourras garder mon nombre sept mille quatre cent vingt neuf en memoire.',
+    topic: 'nombre',
+    fact: '7429',
+    extractedTopic: 'nombre',
+    extractedFact: '7429',
+  },
+  {
+    label: 'individual spoken digits',
+    text: 'Tu pourras garder mon nombre un quatre deux neuf en memoire.',
+    topic: 'nombre',
+    fact: '1429',
+    extractedTopic: 'nombre',
+    extractedFact: '1429',
+  },
+  {
+    label: 'comma separated digits',
+    text: 'Tu pourras garder mon nombre 1,4,2,9 en memoire.',
+    topic: 'nombre',
+    fact: '1429',
+    extractedTopic: 'nombre',
+    extractedFact: '1429',
+  },
+]) {
+  test(`semantic production: ${scenario.label}`, async (t) => {
+    const f = await liveFixture(t);
+
+    let calls = 0;
+
+    f.memory.setIntentExtractor(async (input) => {
+      calls++;
+
+      return {
+        intent: 'remember',
+        topic: scenario.extractedTopic,
+        fact: scenario.extractedFact,
+        memoryId: null,
+        durationMs: null,
+        permanent: false,
+        evidence: input.transcript,
+      };
+    });
+
+    const args = {
+      topic: scenario.topic,
+      fact: scenario.fact,
+      durationMs: null,
+      permanent: false,
+    };
+
+    f.advance(700);
+    f.input('production-request', scenario.text, 100, 600);
+    f.advance(100);
+
+    const request = await f.memory.rememberWhenReady(
+      f.scope,
+      args,
+    );
+
+    assert.equal(calls, 1, request.summary);
+    assert.equal(request.status, 'failed');
+    assert.match(request.summary ?? '', /confirmation requise/i);
+    assert.equal(f.repository.list(f.alice.id).length, 0);
+
+    f.advance(500);
+    f.input(
+      'production-assistant',
+      'Confirmez la memorisation.',
+      850, 1200, true,
+    );
+
+    f.advance(700);
+    f.input(
+      'production-confirmation',
+      'Je confirme la memorisation.',
+      1400, 1900,
+    );
+
+    f.advance(100);
+
+    const result = await f.memory.rememberWhenReady(
+      f.scope,
+      args,
+    );
+
+    assert.equal(result.status, 'succeeded', result.summary);
+
+    const memories = f.repository.list(f.alice.id);
+
+    assert.equal(memories.length, 1);
+    assert.equal(memories[0]!.fact, scenario.fact);
+  });
+}
