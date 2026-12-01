@@ -271,12 +271,47 @@ export class MemoryRepository {
         throw new MemoryError('Duree invalide.');
 
       const now = this.now();
-      const scope = permanent ? 'durable' : 'temporary';
-      const renew = !permanent && durationMs === null;
 
-      const expiresAt = permanent
+      const canonical = (value: string) =>
+        value.normalize('NFD')
+          .replace(/\p{M}/gu, '')
+          .toLocaleLowerCase('fr')
+          .replace(/\s+/gu, ' ')
+          .trim();
+
+      const memories = this.list(profileId);
+
+      const matches = memories.filter(
+        (m) =>
+          canonical(m.topic) === canonical(topic) &&
+          canonical(m.fact) === canonical(fact),
+      );
+
+      if (matches.length > 1)
+        throw new MemoryError(
+          'Plusieurs souvenirs identiques. Une clarification est necessaire.',
+        );
+
+      const existing = matches[0];
+
+      let scope: 'durable' | 'temporary' =
+        permanent ? 'durable' : 'temporary';
+
+      let renew = !permanent && durationMs === null;
+
+      let expiresAt: number | null = permanent
         ? null
         : now + (durationMs ?? this.inactivityDays(profileId) * 86400000);
+
+      // Sans nouvelle duree explicite, conserver la politique existante.
+      if (existing && !permanent && durationMs === null) {
+        scope = existing.scope;
+        renew = Boolean(existing.renewOnRecall);
+
+        expiresAt = renew
+          ? now + this.inactivityDays(profileId) * 86400000
+          : existing.expiresAt;
+      }
 
       if (expiresAt !== null &&
           (!Number.isFinite(expiresAt) || expiresAt > 8640000000000000))
@@ -290,12 +325,6 @@ export class MemoryRepository {
           ? null
           : new Date(expiresAt).toISOString(),
       });
-
-      const memories = this.list(profileId);
-
-      const existing = memories.find(
-        (m) => m.topic === topic.trim() && m.fact === fact.trim(),
-      );
 
       if (!existing && memories.length >= 256)
         throw new MemoryError('Limite de 256 souvenirs atteinte.');

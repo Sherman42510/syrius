@@ -1815,3 +1815,122 @@ test('retention: correction preserves permanent memory', (t) => {
   assert.equal(memory.renewOnRecall, false);
 });
 
+
+test('deduplication: case and accents are ignored', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'Fruit préféré', 'Pomme',
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  assert.equal(first.id, second.id);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('deduplication: explicit duration updates existing memory', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+    2 * 86400000,
+  );
+
+  assert.equal(first.id, second.id);
+  assert.equal(second.expiresAt, 1_000_000 + 2 * 86400000);
+  assert.equal(second.renewOnRecall, false);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('deduplication: fixed expiration remains unchanged', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+    2 * 86400000,
+  );
+
+  f.advance(3600000);
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  assert.equal(first.id, second.id);
+  assert.equal(first.expiresAt, second.expiresAt);
+  assert.equal(second.renewOnRecall, false);
+});
+
+test('deduplication: permanent memory stays permanent', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme', null, true,
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  assert.equal(first.id, second.id);
+  assert.equal(second.scope, 'durable');
+  assert.equal(second.expiresAt, null);
+  assert.equal(second.renewOnRecall, false);
+});
+
+test('deduplication: different facts can share a topic', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruits aimes', 'pomme',
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruits aimes', 'poire',
+  );
+
+  assert.notEqual(first.id, second.id);
+  assert.equal(f.repository.list(f.alice.id).length, 2);
+});
+
+test('deduplication: memories remain isolated by profile', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.bob.id, 'fruit prefere', 'pomme',
+  );
+
+  assert.notEqual(first.id, second.id);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+  assert.equal(f.repository.list(f.bob.id).length, 1);
+});
+
+test('deduplication: renewable memory renews on explicit storage', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  f.advance(3600000);
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  assert.equal(first.id, second.id);
+  assert.equal(second.renewOnRecall, true);
+  assert.equal(second.expiresAt, 1_000_000 + 3600000 + 7 * 86400000);
+});
+
