@@ -1171,6 +1171,7 @@ export class PersonalMemory {
     scope: Scope;
     identity: Identity;
     memoryId?: string;
+    operation?: 'update';
     topic: string;
     fact: string;
     durationMs: number | null;
@@ -1254,7 +1255,16 @@ export class PersonalMemory {
         return this.memoryDiagnosticFailure('semantic_validation', 'Confirmation incompatible.');
 
       try {
-        const memory = pending.memoryId
+        const memory = pending.operation === 'update' && pending.memoryId
+          ? this.repository.updateExplicit(
+              identity.profileId,
+              pending.memoryId,
+              identity.version,
+              pending.fact,
+              pending.durationMs,
+              pending.permanent,
+            )
+          : pending.memoryId
           ? this.repository.changeRetention(
               identity.profileId,
               pending.memoryId,
@@ -1386,6 +1396,38 @@ export class PersonalMemory {
       )
         return this.memoryDiagnosticFailure('semantic_validation', 'Nouvelle duree non verifiee.');
 
+      if (!input.permanent) {
+        try {
+          const memory = this.repository.changeRetention(
+            identity.profileId,
+            target.id,
+            identity.version,
+            input.durationMs as number | null,
+            false,
+          );
+
+          this.lastExplicitMemoryAction = this.now();
+          this.invalidate(identity.profileId);
+
+          return toolResult(
+            'succeeded',
+            'Duree de conservation modifiee.',
+            {
+              result: {
+                topic: memory.topic,
+                fact: memory.fact,
+                scope: memory.scope,
+                expiresAt: memory.expiresAt,
+              },
+            },
+          );
+        } catch {
+          return toolFailure(
+            'Impossible de modifier la conservation.',
+          );
+        }
+      }
+
       this.pendingSemanticMemory = {
         scope: { ...scope },
         identity,
@@ -1417,7 +1459,8 @@ export class PersonalMemory {
     }
 
     if (
-      intent.intent !== 'remember' ||
+      (intent.intent !== 'remember' &&
+       intent.intent !== 'update') ||
       intent.topic === null ||
       intent.fact === null
     )
@@ -1447,14 +1490,113 @@ export class PersonalMemory {
     )
       return this.memoryDiagnosticFailure('semantic_validation', 'Duree de memorisation non confirmee.');
 
+    const memories = this.repository.list(identity.profileId);
+
+    const target = intent.intent === 'update'
+      ? memories.find((memory) => memory.id === intent.memoryId)
+      : undefined;
+
+    if (intent.intent === 'update') {
+      if (
+        !target ||
+        this.memoryCommandText(target.topic) !==
+          this.memoryCommandText(input.topic)
+      )
+        return toolFailure('Souvenir cible non verifie.');
+
+      const candidates = memories.filter(
+        (memory) =>
+          this.memoryCommandText(memory.topic) ===
+            this.memoryCommandText(target.topic),
+      );
+
+      const requestedFactKey = memoryFactKey(
+        input.topic,
+        input.fact,
+      );
+
+      const named = candidates.filter(
+        (memory) =>
+          this.commandContains(transcript, memory.fact) &&
+          memoryFactKey(memory.topic, memory.fact) !==
+            requestedFactKey,
+      );
+
+      const explicitCorrection =
+        /\b(?:remplace|modifie|corrige|change|finalement|desormais|maintenant|a la place|n est plus)\b/u
+          .test(transcript);
+
+      if (
+        !explicitCorrection ||
+        !this.commandContains(transcript, target.topic) ||
+        (
+          candidates.length !== 1 &&
+          (named.length !== 1 || named[0]!.id !== target.id)
+        )
+      )
+        return toolFailure(
+          'Souvenir cible ambigu. Precisez la valeur a remplacer.',
+        );
+    }
+
+    // Enregistrement temporaire sans confirmation supplementaire.
+    // Les validations d'identite, de transcription et de duree
+    // ont deja ete effectuees.
+
+    if (!input.permanent) {
+      try {
+        const memory = target
+          ? this.repository.updateExplicit(
+              identity.profileId,
+              target.id,
+              identity.version,
+              input.fact,
+              input.durationMs as number | null,
+              false,
+            )
+          : this.repository.rememberExplicit(
+              identity.profileId,
+              input.topic,
+              input.fact,
+              input.durationMs as number | null,
+              false,
+            );
+
+        this.lastExplicitMemoryAction = this.now();
+        this.invalidate(identity.profileId);
+
+        return toolResult(
+          'succeeded',
+          target
+            ? 'Souvenir modifie.'
+            : 'Souvenir enregistre.',
+          {
+            result: {
+              topic: memory.topic,
+              fact: memory.fact,
+              scope: memory.scope,
+              expiresAt: memory.expiresAt,
+            },
+          },
+        );
+      } catch {
+        return toolFailure(
+          'Impossible d enregistrer ou de modifier ce souvenir.',
+        );
+      }
+    }
+
+    // La conservation permanente exige une confirmation.
     // Ne pas permettre a l'extraction automatique
     // de contourner la confirmation vocale.
     this.extractionBlockedProfiles.add(identity.profileId);
 
-    // Aucune ecriture sur la seule decision du modele.
     this.pendingSemanticMemory = {
       scope: { ...scope },
       identity,
+      ...(target
+        ? { memoryId: target.id, operation: 'update' as const }
+        : {}),
       topic: input.topic,
       fact: input.fact,
       durationMs: input.durationMs as number | null,
@@ -1525,8 +1667,19 @@ export class PersonalMemory {
         typeof input?.fact === 'string' &&
         this.commandContains(command, input.fact);
 
-      if (complete)
+      if (complete && identity && input) {
+        const existingTopic = typeof input.topic === 'string' &&
+          this.repository.list(identity.profileId).some(
+            (memory) =>
+              this.memoryCommandText(memory.topic) ===
+                this.memoryCommandText(input.topic as string),
+          );
+
+        if (input.permanent === true || existingTopic)
+          return this.rememberSemantically(scope, args, signal);
+
         return this.remember(scope, args);
+      }
 
       if (Date.now() >= deadline)
         return this.rememberSemantically(scope, args, signal);
@@ -1591,6 +1744,12 @@ export class PersonalMemory {
       return this.memoryDiagnosticFailure(
         'fact_mismatch',
         'Contenu a memoriser non retrouve dans la demande vocale.',
+      );
+
+    if (input.permanent)
+      return this.memoryDiagnosticFailure(
+        'permanent_confirmation_required',
+        'La conservation permanente exige une confirmation vocale.',
       );
 
     const spokenDuration = this.spokenMemoryDuration(command);

@@ -1212,7 +1212,7 @@ test('voice memory: permanent storage requires explicit permission', async (t) =
   assert.equal(f.repository.list(f.alice.id).length, 0);
 });
 
-test('voice memory: explicit permanent storage is allowed', async (t) => {
+test('voice memory: explicit permanent storage requires confirmation', async (t) => {
   const f = await liveFixture(t);
 
   f.advance(600);
@@ -1231,10 +1231,10 @@ test('voice memory: explicit permanent storage is allowed', async (t) => {
       durationMs: null,
       permanent: true,
     }).status,
-    'succeeded',
+    'failed',
   );
 
-  assert.equal(f.repository.list(f.alice.id)[0]!.scope, 'durable');
+  assert.equal(f.repository.list(f.alice.id).length, 0);
 });
 
 test('voice memory: invented fact is rejected', async (t) => {
@@ -2401,7 +2401,15 @@ const semanticRememberArgs = {
 const semanticRequest =
   'Tu pourras garder mon nombre 7429 en memoire ?';
 
-test('semantic voice: natural request requires confirmation', async (t) => {
+const semanticPermanentArgs = {
+  ...semanticRememberArgs,
+  permanent: true,
+};
+
+const semanticPermanentRequest =
+  'Tu pourras garder definitivement mon nombre 7429 en memoire ?';
+
+test('semantic voice: natural request stores without confirmation', async (t) => {
   const f = await liveFixture(t);
 
   let calls = 0;
@@ -2430,8 +2438,10 @@ test('semantic voice: natural request requires confirmation', async (t) => {
   );
 
   assert.equal(calls, 1);
-  assert.equal(result.status, 'failed');
-  assert.equal(f.repository.list(f.alice.id).length, 0);
+  assert.equal(result.status, 'succeeded');
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+  assert.equal(f.repository.list(f.alice.id)[0]!.fact, '7429');
+  assert.equal(f.repository.list(f.alice.id)[0]!.renewOnRecall, true);
 });
 
 test('semantic voice: valid confirmation stores memory', async (t) => {
@@ -2443,17 +2453,17 @@ test('semantic voice: valid confirmation stores memory', async (t) => {
     fact: '7429',
     memoryId: null,
     durationMs: null,
-    permanent: false,
+    permanent: true,
     evidence: input.transcript,
   }));
 
   f.advance(700);
-  f.input('semantic-request', semanticRequest, 100, 600);
+  f.input('semantic-request', semanticPermanentRequest, 100, 600);
   f.advance(100);
 
   await f.memory.rememberWhenReady(
     f.scope,
-    semanticRememberArgs,
+    semanticPermanentArgs,
   );
 
   assert.equal(f.repository.list(f.alice.id).length, 0);
@@ -2476,7 +2486,7 @@ test('semantic voice: valid confirmation stores memory', async (t) => {
 
   const result = await f.memory.rememberWhenReady(
     f.scope,
-    semanticRememberArgs,
+    semanticPermanentArgs,
   );
 
   assert.equal(result.status, 'succeeded');
@@ -2485,7 +2495,9 @@ test('semantic voice: valid confirmation stores memory', async (t) => {
 
   assert.equal(memories.length, 1);
   assert.equal(memories[0]!.fact, '7429');
-  assert.equal(memories[0]!.renewOnRecall, true);
+  assert.equal(memories[0]!.renewOnRecall, false);
+  assert.equal(memories[0]!.scope, 'durable');
+  assert.equal(memories[0]!.expiresAt, null);
 });
 
 test('semantic voice: closing without confirmation prevents extraction', async (t) => {
@@ -2497,17 +2509,17 @@ test('semantic voice: closing without confirmation prevents extraction', async (
     fact: '7429',
     memoryId: null,
     durationMs: null,
-    permanent: false,
+    permanent: true,
     evidence: input.transcript,
   }));
 
   f.advance(700);
-  f.input('semantic-request', semanticRequest, 100, 600);
+  f.input('semantic-request', semanticPermanentRequest, 100, 600);
   f.advance(100);
 
   await f.memory.rememberWhenReady(
     f.scope,
-    semanticRememberArgs,
+    semanticPermanentArgs,
   );
 
   await f.close();
@@ -2880,33 +2892,37 @@ for (const scenario of [
       args,
     );
 
-    assert.equal(request.status, 'failed');
+    let result = request;
 
-    assert.equal(
-      f.repository.list(f.alice.id)[0]!.expiresAt,
-      original.expiresAt,
-    );
+    if (scenario.permanent) {
+      assert.equal(request.status, 'failed');
 
-    f.advance(500);
-    f.input(
-      'retention-assistant',
-      'Confirmez la memorisation.',
-      850, 1200, true,
-    );
+      assert.equal(
+        f.repository.list(f.alice.id)[0]!.expiresAt,
+        original.expiresAt,
+      );
 
-    f.advance(700);
-    f.input(
-      'retention-confirmation',
-      'Je confirme la memorisation.',
-      1400, 1900,
-    );
+      f.advance(500);
+      f.input(
+        'retention-assistant',
+        'Confirmez la memorisation.',
+        850, 1200, true,
+      );
 
-    f.advance(100);
+      f.advance(700);
+      f.input(
+        'retention-confirmation',
+        'Je confirme la memorisation.',
+        1400, 1900,
+      );
 
-    const result = await f.memory.rememberWhenReady(
-      f.scope,
-      args,
-    );
+      f.advance(100);
+
+      result = await f.memory.rememberWhenReady(
+        f.scope,
+        args,
+      );
+    }
 
     assert.equal(result.status, 'succeeded');
 
@@ -2950,17 +2966,17 @@ for (const scenario of [
       fact: '7429',
       memoryId: null,
       durationMs: null,
-      permanent: false,
+      permanent: true,
       evidence: input.transcript,
     }));
 
     f.advance(700);
-    f.input('security-request', semanticRequest, 100, 600);
+    f.input('security-request', semanticPermanentRequest, 100, 600);
     f.advance(100);
 
     const request = await f.memory.rememberWhenReady(
       f.scope,
-      semanticRememberArgs,
+      semanticPermanentArgs,
     );
 
     assert.equal(request.status, 'failed');
@@ -2995,8 +3011,8 @@ for (const scenario of [
     f.advance(100);
 
     const args = scenario === 'modified arguments'
-      ? { ...semanticRememberArgs, fact: '1234' }
-      : semanticRememberArgs;
+      ? { ...semanticPermanentArgs, fact: '1234' }
+      : semanticPermanentArgs;
 
     const result = await f.memory.rememberWhenReady(
       f.scope,
@@ -3102,32 +3118,7 @@ for (const scenario of [
     );
 
     assert.equal(calls, 1, request.summary);
-    assert.equal(request.status, 'failed');
-    assert.match(request.summary ?? '', /confirmation requise/i);
-    assert.equal(f.repository.list(f.alice.id).length, 0);
-
-    f.advance(500);
-    f.input(
-      'production-assistant',
-      'Confirmez la memorisation.',
-      850, 1200, true,
-    );
-
-    f.advance(700);
-    f.input(
-      'production-confirmation',
-      'Je confirme la memorisation.',
-      1400, 1900,
-    );
-
-    f.advance(100);
-
-    const result = await f.memory.rememberWhenReady(
-      f.scope,
-      args,
-    );
-
-    assert.equal(result.status, 'succeeded', result.summary);
+    assert.equal(request.status, 'succeeded', request.summary);
 
     const memories = f.repository.list(f.alice.id);
 
@@ -3255,4 +3246,152 @@ test('update explicit: reject collision with existing memory', (t) => {
   );
 
   assert.deepEqual(f.repository.list(f.alice.id), before);
+});
+
+for (const scenario of [
+  {
+    label: 'favorite fruit',
+    topic: 'fruit préféré',
+    oldFact: 'la pomme',
+    newFact: 'la poire',
+    otherFact: null,
+    text: 'Finalement mon fruit prefere est la poire.',
+  },
+  {
+    label: 'selected number',
+    topic: 'nombre',
+    oldFact: '1429',
+    newFact: '5836',
+    otherFact: '7429',
+    text: 'Remplace le nombre 1429 par 5836.',
+  },
+]) {
+  test(`v22 voice update: ${scenario.label}`, async (t) => {
+    const f = await liveFixture(t);
+
+    const original = f.repository.rememberExplicit(
+      f.alice.id,
+      scenario.topic,
+      scenario.oldFact,
+      2 * 86400000,
+    );
+
+    const other = scenario.otherFact
+      ? f.repository.rememberExplicit(
+          f.alice.id,
+          scenario.topic,
+          scenario.otherFact,
+        )
+      : null;
+
+    f.observe();
+
+    f.memory.setIntentExtractor(async (input) => ({
+      intent: 'update',
+      topic: scenario.topic,
+      fact: scenario.newFact,
+      memoryId: original.id,
+      durationMs: null,
+      permanent: false,
+      evidence: input.transcript,
+    }));
+
+    f.advance(700);
+    f.input('v22-update', scenario.text, 100, 600);
+    f.advance(100);
+
+    const result = await f.memory.rememberWhenReady(
+      f.scope,
+      {
+        topic: scenario.topic,
+        fact: scenario.newFact,
+        durationMs: null,
+        permanent: false,
+      },
+    );
+
+    assert.equal(result.status, 'succeeded', result.summary);
+
+    const memories = f.repository.list(f.alice.id);
+
+    assert.equal(memories.length, other ? 2 : 1);
+
+    const updated = memories.find(
+      (memory) => memory.id === original.id,
+    )!;
+
+    assert.equal(updated.fact, scenario.newFact);
+    assert.equal(updated.createdAt, original.createdAt);
+    assert.equal(updated.expiresAt, original.expiresAt);
+
+    if (other)
+      assert.deepEqual(
+        memories.find((memory) => memory.id === other.id),
+        other,
+      );
+
+    await f.close();
+
+    assert.deepEqual(
+      f.repository.list(f.alice.id),
+      memories,
+    );
+
+    assert.equal(f.extracted.length, 0);
+  });
+}
+
+test('v22 voice update: ambiguous target is rejected', async (t) => {
+  const f = await liveFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '1429',
+  );
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  f.observe();
+
+  const before = f.repository.list(f.alice.id);
+
+  f.memory.setIntentExtractor(async (input) => ({
+    intent: 'update',
+    topic: 'nombre',
+    fact: '5836',
+    memoryId: first.id,
+    durationMs: null,
+    permanent: false,
+    evidence: input.transcript,
+  }));
+
+  f.advance(700);
+  f.input(
+    'ambiguous-update',
+    'Change mon nombre par 5836.',
+    100, 600,
+  );
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    {
+      topic: 'nombre',
+      fact: '5836',
+      durationMs: null,
+      permanent: false,
+    },
+  );
+
+  assert.equal(result.status, 'failed');
+
+  await f.close();
+
+  assert.deepEqual(
+    f.repository.list(f.alice.id),
+    before,
+  );
+
+  assert.equal(f.extracted.length, 0);
 });
