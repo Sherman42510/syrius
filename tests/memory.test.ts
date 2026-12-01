@@ -2935,3 +2935,99 @@ for (const scenario of [
     );
   });
 }
+
+for (const scenario of [
+  'expired confirmation',
+  'modified arguments',
+  'replayed confirmation',
+] as const) {
+  test(`semantic security: ${scenario}`, async (t) => {
+    const f = await liveFixture(t);
+
+    f.memory.setIntentExtractor(async (input) => ({
+      intent: 'remember',
+      topic: 'nombre',
+      fact: '7429',
+      memoryId: null,
+      durationMs: null,
+      permanent: false,
+      evidence: input.transcript,
+    }));
+
+    f.advance(700);
+    f.input('security-request', semanticRequest, 100, 600);
+    f.advance(100);
+
+    const request = await f.memory.rememberWhenReady(
+      f.scope,
+      semanticRememberArgs,
+    );
+
+    assert.equal(request.status, 'failed');
+    assert.match(request.summary ?? '', /confirmation/i);
+    assert.equal(f.repository.list(f.alice.id).length, 0);
+
+    f.advance(500);
+    f.input(
+      'security-assistant',
+      'Confirmez la memorisation.',
+      850, 1200, true,
+    );
+
+    let offset = 0;
+
+    if (scenario === 'expired confirmation') {
+      for (let i = 0; i < 61; i++) {
+        f.advance(1000);
+      }
+      offset = 61000;
+    }
+
+    f.advance(700);
+
+    f.input(
+      'security-confirmation',
+      'Je confirme la memorisation.',
+      1400 + offset,
+      1900 + offset,
+    );
+
+    f.advance(100);
+
+    const args = scenario === 'modified arguments'
+      ? { ...semanticRememberArgs, fact: '1234' }
+      : semanticRememberArgs;
+
+    const result = await f.memory.rememberWhenReady(
+      f.scope,
+      args,
+    );
+
+    if (scenario === 'replayed confirmation') {
+      assert.equal(result.status, 'succeeded');
+
+      const before = f.repository.list(f.alice.id);
+
+      assert.equal(before.length, 1);
+
+      const replay = await f.memory.rememberWhenReady(
+        f.scope,
+        args,
+      );
+
+      assert.equal(replay.status, 'failed');
+
+      assert.deepEqual(
+        f.repository.list(f.alice.id),
+        before,
+      );
+    } else {
+      assert.equal(result.status, 'failed');
+      assert.equal(f.repository.list(f.alice.id).length, 0);
+
+      await f.close();
+
+      assert.equal(f.repository.list(f.alice.id).length, 0);
+    }
+  });
+}
