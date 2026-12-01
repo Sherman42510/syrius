@@ -418,6 +418,164 @@ export class MemoryRepository {
       )
       .run();
   }
+  private extractionRetention(
+    profileId: string,
+    previous: MemoryFact | undefined,
+    turns: MemoryTurn[],
+  ): {
+    scope: 'durable' | 'temporary';
+    expiresAt: number | null;
+    renewOnRecall: boolean;
+  } {
+    const now = this.now();
+
+    const defaultExpiration =
+      now + this.inactivityDays(profileId) * 86400000;
+
+    const numbers: Record<string, number> = {
+      un: 1, une: 1, deux: 2, trois: 3,
+      quatre: 4, cinq: 5, six: 6, sept: 7,
+      huit: 8, neuf: 9, dix: 10, onze: 11,
+      douze: 12, treize: 13, quatorze: 14,
+      quinze: 15, seize: 16, vingt: 20,
+      trente: 30,
+    };
+
+    const directives = new Set<number | 'permanent' | 'unsupported'>();
+
+    for (const turn of turns) {
+      const text = turn.text
+        .normalize('NFD')
+        .replace(/\p{M}/gu, '')
+        .toLocaleLowerCase('fr')
+        .replace(/[^a-z0-9 ]/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .replace(
+          /^(?:(?:syrius|sirius|cornelius|alors|bon|dis moi|s il te plait) )+/u,
+          '',
+        );
+
+      const lead = text.match(
+        /^(?:retiens|memorise|enregistre|sauvegarde|note|garde|souviens toi|rappelle toi|(?:est ce que tu peux|peux tu|pourrais tu|tu peux) (?:retenir|memoriser|enregistrer|sauvegarder|garder|noter)|(?:je veux|je voudrais|j aimerais|je souhaiterais) que tu (?:retiennes|memorises|enregistres|sauvegardes|gardes|notes))\b/u,
+      );
+
+      if (!lead) continue;
+
+      const rest = text.slice(lead[0].length).trim();
+
+      if (/^(?:ne|pas|jamais)\b/u.test(rest))
+        continue;
+
+      if (
+        /^(?:en memoire )?(?:definitivement|indefiniment|pour toujours|de facon permanente|de maniere permanente)\b/u.test(rest) ||
+        /\ben memoire (?:definitivement|indefiniment|pour toujours)\b/u.test(rest)
+      ) {
+        directives.add('permanent');
+        continue;
+      }
+
+      const clause =
+        rest.match(
+          /^(?:en memoire )?(?:(?:ca|cela|cette information|ce souvenir) )?((?:pendant|pour|durant|jusqu)\b.*)$/u,
+        )?.[1] ??
+        rest.match(
+          /\ben memoire ((?:pendant|pour|durant|jusqu)\b.*)$/u,
+        )?.[1] ??
+        (
+          !/\bque\b/u.test(rest)
+            ? rest.match(/\b((?:pendant|pour|durant|jusqu)\b.*)$/u)?.[1]
+            : undefined
+        );
+
+      if (!clause) continue;
+
+      const match = clause.match(
+        /^(?:pendant|pour|durant) (\d+|[a-z]+) (minutes?|heures?|jours?|semaines?)\b/u,
+      );
+
+      if (!match) {
+        directives.add('unsupported');
+        continue;
+      }
+
+      const amount = /^\d+$/u.test(match[1]!)
+        ? Number(match[1])
+        : numbers[match[1]!];
+
+      if (
+        typeof amount !== 'number' ||
+        !Number.isSafeInteger(amount) ||
+        amount <= 0
+      ) {
+        directives.add('unsupported');
+        continue;
+      }
+
+      const unit = match[2]!;
+
+      const multiplier =
+        unit.startsWith('minute') ? 60000 :
+        unit.startsWith('heure') ? 3600000 :
+        unit.startsWith('jour') ? 86400000 :
+        604800000;
+
+      const duration = amount * multiplier;
+
+      if (
+        !Number.isSafeInteger(duration) ||
+        now + duration > 8640000000000000
+      )
+        directives.add('unsupported');
+      else
+        directives.add(duration);
+    }
+
+    if (
+      directives.has('unsupported') ||
+      directives.size > 1
+    )
+      throw new MemoryError(
+        'Duree demandee ambigue ou non prise en charge.',
+      );
+
+    const directive = [...directives][0];
+
+    if (directive === 'permanent')
+      return {
+        scope: 'durable',
+        expiresAt: null,
+        renewOnRecall: false,
+      };
+
+    if (typeof directive === 'number')
+      return {
+        scope: 'temporary',
+        expiresAt: now + directive,
+        renewOnRecall: false,
+      };
+
+    if (previous?.scope === 'durable')
+      return {
+        scope: 'durable',
+        expiresAt: null,
+        renewOnRecall: false,
+      };
+
+    if (previous && !previous.renewOnRecall)
+      return {
+        scope: 'temporary',
+        expiresAt: previous.expiresAt,
+        renewOnRecall: false,
+      };
+
+    return {
+      scope: 'temporary',
+      expiresAt: defaultExpiration,
+      renewOnRecall: true,
+    };
+  }
+
   apply(batch: MemoryBatch, proposal: unknown, turns: MemoryTurn[]): boolean {
     return this.transaction(() => {
       const stored = this.db
@@ -473,6 +631,11 @@ export class MemoryRepository {
         return change;
       });
       const touched = new Set<string>();
+
+      const retentions = new Map<
+        (typeof changes)[number],
+        ReturnType<MemoryRepository['extractionRetention']>
+      >();
       for (const change of changes) {
         if (change.evidenceTurnIds.some((id) => !evidence.has(id)))
           return reject('Preuve absente ou non attribuable.');
@@ -490,6 +653,28 @@ export class MemoryRepository {
         } else {
           try {
             this.validateFact(change);
+
+            const previous = change.memoryId
+              ? existing.get(change.memoryId)
+              : undefined;
+
+            const retention = this.extractionRetention(
+              stored.profileId,
+              previous,
+              change.evidenceTurnIds.map(
+                (id) => evidence.get(id)!,
+              ),
+            );
+
+            this.validateFact({
+              ...change,
+              scope: retention.scope,
+              expiresAt: retention.expiresAt === null
+                ? null
+                : new Date(retention.expiresAt).toISOString(),
+            });
+
+            retentions.set(change, retention);
           } catch {
             return reject('Fait ou expiration invalide.');
           }
@@ -520,34 +705,39 @@ export class MemoryRepository {
             endMs: turn.endMs,
           };
         });
+        const retention = retentions.get(change)!;
+
         if (
           change.operation === 'add' &&
           this.list(stored.profileId).some(
             (m) =>
               m.topic === change.topic.trim() &&
               m.fact === change.fact!.trim() &&
-              m.scope === change.scope &&
-              m.expiresAt === (change.expiresAt ? Date.parse(change.expiresAt) : null),
+              m.scope === retention.scope &&
+              m.expiresAt === retention.expiresAt &&
+              m.renewOnRecall === retention.renewOnRecall,
           )
         )
           continue;
         this.db
           .prepare(
-            `INSERT INTO memories (id, profile_id, topic, fact, scope, expires_at, created_at, updated_at, evidence, origin)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'conversation')
+            `INSERT INTO memories (id, profile_id, topic, fact, scope, expires_at, created_at, updated_at, evidence, origin, renew_on_recall)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'conversation', ?)
           ON CONFLICT(id) DO UPDATE SET topic = excluded.topic, fact = excluded.fact, scope = excluded.scope,
-            expires_at = excluded.expires_at, updated_at = excluded.updated_at, evidence = excluded.evidence, origin = 'conversation'`,
+            expires_at = excluded.expires_at, updated_at = excluded.updated_at, evidence = excluded.evidence, origin = 'conversation',
+          renew_on_recall = excluded.renew_on_recall`,
           )
           .run(
             change.memoryId ?? randomUUID(),
             stored.profileId,
             change.topic.trim(),
             change.fact!.trim(),
-            change.scope,
-            change.expiresAt ? Date.parse(change.expiresAt) : null,
+            retention.scope,
+            retention.expiresAt,
             this.now(),
             this.now(),
             JSON.stringify(proof),
+            Number(retention.renewOnRecall),
           );
         written++;
       }

@@ -330,7 +330,18 @@ test('expiration, déduplication, suppression du profil et reprise sans transcri
     ),
     true,
   );
-  f.advance(1001);
+  const saved = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(saved.scope, 'temporary');
+  assert.equal(saved.renewOnRecall, true);
+  assert.equal(saved.expiresAt, 1_000_000 + 7 * 86400000);
+
+  // Le souvenir doit toujours exister juste avant son expiration.
+  f.advance(7 * 86400000 - 1);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+
+  // Puis disparaitre lorsque la duree configuree est atteinte.
+  f.advance(1);
   assert.deepEqual(f.repository.list(f.alice.id), []);
   f.repository.purgeExpired();
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM memories').get()!.n, 0);
@@ -1563,3 +1574,244 @@ test('voice memory: waits for fact after recognized command', async (t) => {
   assert.equal(f.repository.list(f.alice.id)[0]!.fact, '7429');
   assert.equal(f.repository.list(f.bob.id).length, 0);
 });
+
+test('retention: automatic memory uses profile default', (t) => {
+  const f = storeFixture(t);
+
+  assert.equal(
+    f.repository.apply(
+      f.batch,
+      proposal(change()),
+      f.turns,
+    ),
+    true,
+  );
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.scope, 'temporary');
+  assert.equal(memory.renewOnRecall, true);
+  assert.equal(memory.expiresAt, 1_000_000 + 7 * 86400000);
+});
+
+test('retention: automatic memory respects custom profile duration', (t) => {
+  const f = storeFixture(t);
+
+  f.repository.setInactivityDays(f.alice.id, 15, 0);
+
+  const batch = f.repository.begin(
+    'custom-retention', f.alice.id, 1,
+  )!;
+
+  assert.equal(
+    f.repository.apply(
+      batch,
+      proposal(change()),
+      f.turns.map((turn) => ({ ...turn, version: 1 })),
+    ),
+    true,
+  );
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.renewOnRecall, true);
+  assert.equal(memory.expiresAt, 1_000_000 + 15 * 86400000);
+});
+
+test('retention: model cannot invent an expiration date', (t) => {
+  const f = storeFixture(t);
+
+  assert.equal(
+    f.repository.apply(
+      f.batch,
+      proposal(change({
+        scope: 'temporary',
+        expiresAt: new Date(
+          1_000_000 + 30 * 86400000,
+        ).toISOString(),
+      })),
+      f.turns,
+    ),
+    true,
+  );
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.expiresAt, 1_000_000 + 7 * 86400000);
+  assert.equal(memory.renewOnRecall, true);
+});
+
+test('retention: explicit two-day storage is fixed', (t) => {
+  const f = storeFixture(t);
+
+  const turns = f.turns.map((turn) => ({
+    ...turn,
+    text: 'Retiens pendant deux jours que mon fruit prefere est la pomme.',
+  }));
+
+  assert.equal(
+    f.repository.apply(
+      f.batch,
+      proposal(change({
+        topic: 'fruit prefere',
+        fact: 'pomme',
+      })),
+      turns,
+    ),
+    true,
+  );
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.scope, 'temporary');
+  assert.equal(memory.renewOnRecall, false);
+  assert.equal(memory.expiresAt, 1_000_000 + 2 * 86400000);
+});
+
+test('retention: explicit permanent memory', (t) => {
+  const f = storeFixture(t);
+
+  assert.equal(
+    f.repository.apply(
+      f.batch,
+      proposal(change()),
+      f.turns.map((turn) => ({
+        ...turn,
+        text: 'Memorise definitivement que je prefere les reponses courtes.',
+      })),
+    ),
+    true,
+  );
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.scope, 'durable');
+  assert.equal(memory.expiresAt, null);
+  assert.equal(memory.renewOnRecall, false);
+});
+
+test('retention: correction preserves fixed expiration', (t) => {
+  const f = storeFixture(t);
+
+  const original = f.repository.rememberExplicit(
+    f.alice.id,
+    'fruit prefere',
+    'pomme',
+    2 * 86400000,
+    false,
+  );
+
+  f.advance(3600000);
+
+  const batch = f.repository.begin(
+    'fruit-correction', f.alice.id, 1,
+  )!;
+
+  assert.equal(
+    f.repository.apply(
+      batch,
+      proposal(change({
+        operation: 'update',
+        memoryId: original.id,
+        topic: 'fruit prefere',
+        fact: 'poire',
+        scope: 'temporary',
+        expiresAt: new Date(
+          1_000_000 + 30 * 86400000,
+        ).toISOString(),
+      })),
+      f.turns.map((turn) => ({
+        ...turn,
+        version: 1,
+        text: 'Finalement mon fruit prefere est la poire.',
+      })),
+    ),
+    true,
+  );
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.id, original.id);
+  assert.equal(memory.fact, 'poire');
+  assert.equal(memory.expiresAt, original.expiresAt);
+  assert.equal(memory.renewOnRecall, false);
+});
+
+test('retention: correction renews renewable memory', (t) => {
+  const f = storeFixture(t);
+
+  const original = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme',
+  );
+
+  f.advance(3600000);
+
+  const batch = f.repository.begin(
+    'renewable-correction', f.alice.id, 1,
+  )!;
+
+  assert.equal(
+    f.repository.apply(
+      batch,
+      proposal(change({
+        operation: 'update',
+        memoryId: original.id,
+        topic: 'fruit prefere',
+        fact: 'poire',
+      })),
+      f.turns.map((turn) => ({
+        ...turn,
+        version: 1,
+        text: 'Finalement mon fruit prefere est la poire.',
+      })),
+    ),
+    true,
+  );
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.fact, 'poire');
+  assert.equal(memory.renewOnRecall, true);
+  assert.equal(
+    memory.expiresAt,
+    1_000_000 + 3600000 + 7 * 86400000,
+  );
+});
+
+test('retention: correction preserves permanent memory', (t) => {
+  const f = storeFixture(t);
+
+  const original = f.repository.rememberExplicit(
+    f.alice.id, 'fruit prefere', 'pomme', null, true,
+  );
+
+  const batch = f.repository.begin(
+    'permanent-correction', f.alice.id, 1,
+  )!;
+
+  assert.equal(
+    f.repository.apply(
+      batch,
+      proposal(change({
+        operation: 'update',
+        memoryId: original.id,
+        topic: 'fruit prefere',
+        fact: 'poire',
+      })),
+      f.turns.map((turn) => ({
+        ...turn,
+        version: 1,
+        text: 'Finalement mon fruit prefere est la poire.',
+      })),
+    ),
+    true,
+  );
+
+  const memory = f.repository.list(f.alice.id)[0]!;
+
+  assert.equal(memory.fact, 'poire');
+  assert.equal(memory.scope, 'durable');
+  assert.equal(memory.expiresAt, null);
+  assert.equal(memory.renewOnRecall, false);
+});
+
