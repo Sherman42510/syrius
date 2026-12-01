@@ -124,6 +124,7 @@ test('intent: existing target is accepted', async () => {
   const result = checkedMemoryIntent(
     {
       ...valid,
+      intent: 'update',
       memoryId: 'memory-7429',
     },
     {

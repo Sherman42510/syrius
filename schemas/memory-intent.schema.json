@@ -15,6 +15,7 @@
       "type": "string",
       "enum": [
         "remember",
+        "update",
         "change_retention",
         "recall",
         "forget",
@@ -24,16 +25,28 @@
       ]
     },
     "topic": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "fact": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "memoryId": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "durationMs": {
-      "type": ["integer", "null"]
+      "type": [
+        "integer",
+        "null"
+      ]
     },
     "permanent": {
       "type": "boolean"

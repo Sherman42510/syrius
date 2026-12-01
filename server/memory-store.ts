@@ -451,6 +451,116 @@ export class MemoryRepository {
     });
   }
 
+  updateExplicit(
+    profileId: string,
+    memoryId: string,
+    version: number,
+    fact: string,
+    durationMs: number | null = null,
+    permanent = false,
+  ): MemoryFact {
+    return this.transaction(() => {
+      const policy = this.requireVersion(profileId, version);
+
+      if (!policy.enabled)
+        throw new MemoryError('Memoire non autorisee.', 403);
+
+      const memories = this.list(profileId);
+
+      const existing = memories.find(
+        (memory) => memory.id === memoryId,
+      );
+
+      if (!existing)
+        throw new MemoryError('Souvenir introuvable.', 404);
+
+      if (permanent && durationMs !== null)
+        throw new MemoryError('Duree incompatible.');
+
+      if (
+        durationMs !== null &&
+        (!Number.isSafeInteger(durationMs) || durationMs <= 0)
+      )
+        throw new MemoryError('Duree invalide.');
+
+      fact = normalizedMemoryValue(existing.topic, fact).trim();
+
+      if (
+        memories.some(
+          (memory) =>
+            memory.id !== memoryId &&
+            equivalentMemory(memory, {
+              topic: existing.topic,
+              fact,
+            }),
+        )
+      )
+        throw new MemoryError(
+          'Cette valeur existe deja dans un autre souvenir.',
+        );
+
+      const now = this.now();
+
+      let scope = existing.scope;
+      let expiresAt = existing.expiresAt;
+      let renew = Boolean(existing.renewOnRecall);
+
+      if (permanent) {
+        scope = 'durable';
+        expiresAt = null;
+        renew = false;
+      } else if (durationMs !== null) {
+        scope = 'temporary';
+        expiresAt = now + durationMs;
+        renew = false;
+      }
+
+      if (
+        expiresAt !== null &&
+        (
+          !Number.isSafeInteger(expiresAt) ||
+          expiresAt > 8640000000000000
+        )
+      )
+        throw new MemoryError('Expiration invalide.');
+
+      this.validateFact({
+        topic: existing.topic,
+        fact,
+        scope,
+        expiresAt: expiresAt === null
+          ? null
+          : new Date(expiresAt).toISOString(),
+      });
+
+      this.db.prepare(`
+        UPDATE memories
+        SET fact = ?,
+            scope = ?,
+            expires_at = ?,
+            renew_on_recall = ?,
+            updated_at = ?,
+            evidence = '[]',
+            origin = 'conversation'
+        WHERE id = ? AND profile_id = ?
+      `).run(
+        fact,
+        scope,
+        expiresAt,
+        Number(renew),
+        now,
+        memoryId,
+        profileId,
+      );
+
+      this.bump(profileId);
+
+      return this.list(profileId).find(
+        (memory) => memory.id === memoryId,
+      )!;
+    });
+  }
+
   rememberExplicit(
     profileId: string,
     topic: string,

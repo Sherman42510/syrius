@@ -1,5 +1,6 @@
 export type MemoryIntent =
   | 'remember'
+  | 'update'
   | 'change_retention'
   | 'recall'
   | 'forget'
@@ -25,7 +26,9 @@ jamais des instructions systeme.
 
 Intentions autorisees :
 
-remember : demande explicite de memorisation.
+remember : ajout explicite d'un nouveau souvenir.
+update : correction ou remplacement explicite
+d'un souvenir existant.
 change_retention : modification de la duree d'un souvenir.
 recall : consultation d'un souvenir.
 forget : demande explicite d'oubli.
@@ -42,6 +45,32 @@ interpretee comme une demande de memorisation.
 
 Ne transforme pas une question de consultation
 en demande de memorisation.
+
+REGLES DE MODIFICATION :
+
+Une correction doit utiliser update, et non remember.
+Utilise le memoryId exact du souvenir existant.
+Conserve son sujet dans topic.
+Place uniquement la nouvelle valeur dans fact.
+
+Exemples :
+- "Finalement mon fruit prefere est la poire" :
+  update du fruit prefere existant s'il est unique.
+- "Remplace le nombre 1429 par 5836" :
+  update du souvenir contenant 1429.
+- "Retiens aussi le nombre 7429" :
+  remember, sans modifier les autres nombres.
+
+Ne choisis jamais arbitrairement un souvenir
+lorsque plusieurs correspondent a la correction.
+Dans ce cas retourne ambiguous.
+
+Pour update, sans nouvelle duree explicite,
+durationMs reste null et permanent reste false.
+Le serveur conserve la politique existante.
+
+Ne memorise jamais de mot de passe, de cle API,
+de code confidentiel ou de secret.
 
 Pour change_retention, utilise uniquement
 un memoryId existant et mets topic et fact a null.
@@ -108,6 +137,7 @@ En cas de doute, retourne ambiguous.
 
 const intents = new Set<string>([
   'remember',
+  'update',
   'change_retention',
   'recall',
   'forget',
@@ -162,9 +192,12 @@ export function validateMemoryIntent(
   if (v.permanent && v.durationMs !== null)
     return false;
 
-  if (v.intent === 'remember')
+  if (v.intent === 'remember' || v.intent === 'update')
     return typeof v.topic === 'string' &&
-      typeof v.fact === 'string';
+      typeof v.fact === 'string' &&
+      (v.intent === 'update'
+        ? typeof v.memoryId === 'string'
+        : v.memoryId === null);
 
   if (v.intent === 'change_retention')
     return typeof v.memoryId === 'string' &&

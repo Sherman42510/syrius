@@ -3135,3 +3135,124 @@ for (const scenario of [
     assert.equal(memories[0]!.fact, scenario.fact);
   });
 }
+
+test('update explicit: replace favorite fruit and preserve expiration', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'fruit préféré', 'la pomme',
+    2 * 86400000,
+  );
+
+  f.advance(1000);
+
+  const updated = f.repository.updateExplicit(
+    f.alice.id,
+    first.id,
+    f.repository.policy(f.alice.id)!.version,
+    'la poire',
+  );
+
+  assert.equal(updated.id, first.id);
+  assert.equal(updated.topic, first.topic);
+  assert.equal(updated.fact, 'la poire');
+  assert.equal(updated.createdAt, first.createdAt);
+  assert.equal(updated.expiresAt, first.expiresAt);
+  assert.equal(updated.renewOnRecall, false);
+  assert.equal(f.repository.list(f.alice.id).length, 1);
+});
+
+test('update explicit: replace only the selected number', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '1429',
+  );
+
+  const second = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const updated = f.repository.updateExplicit(
+    f.alice.id,
+    first.id,
+    f.repository.policy(f.alice.id)!.version,
+    '5836',
+  );
+
+  const memories = f.repository.list(f.alice.id);
+
+  assert.equal(memories.length, 2);
+  assert.equal(updated.id, first.id);
+  assert.equal(updated.fact, '5836');
+  assert.equal(updated.expiresAt, first.expiresAt);
+  assert.equal(updated.renewOnRecall, true);
+
+  assert.deepEqual(
+    memories.find((memory) => memory.id === second.id),
+    second,
+  );
+});
+
+test('update explicit: reject another profile memory', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '1429',
+  );
+
+  assert.throws(() =>
+    f.repository.updateExplicit(
+      f.bob.id,
+      first.id,
+      f.repository.policy(f.bob.id)!.version,
+      '5836',
+    ),
+  );
+
+  assert.deepEqual(f.repository.list(f.alice.id)[0], first);
+});
+
+test('update explicit: reject obsolete policy version', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '1429',
+  );
+
+  assert.throws(() =>
+    f.repository.updateExplicit(
+      f.alice.id,
+      first.id,
+      0,
+      '5836',
+    ),
+  );
+
+  assert.deepEqual(f.repository.list(f.alice.id)[0], first);
+});
+
+test('update explicit: reject collision with existing memory', (t) => {
+  const f = storeFixture(t);
+
+  const first = f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '1429',
+  );
+
+  f.repository.rememberExplicit(
+    f.alice.id, 'nombre', '7429',
+  );
+
+  const before = f.repository.list(f.alice.id);
+
+  assert.throws(() =>
+    f.repository.updateExplicit(
+      f.alice.id,
+      first.id,
+      f.repository.policy(f.alice.id)!.version,
+      '7429',
+    ),
+  );
+
+  assert.deepEqual(f.repository.list(f.alice.id), before);
+});
