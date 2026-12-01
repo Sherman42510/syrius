@@ -1,3 +1,9 @@
+import intentSchema from '../schemas/memory-intent.schema.json' with { type: 'json' };
+import {
+  memoryIntentInstructions,
+  checkedMemoryIntent,
+  type MemoryIntentExtractor,
+} from './memory-intent.js';
 import OpenAI from 'openai';
 import schema from '../schemas/memory-changes.schema.json' with { type: 'json' };
 import { strictSchema } from './live/configuration.js';
@@ -43,5 +49,51 @@ export function createMemoryExtractor(
     if (response.status !== 'completed' || !response.output_text)
       throw new Error('Extraction incomplète.');
     return JSON.parse(response.output_text) as unknown;
+  };
+}
+
+/** Classification semantique, sans ecriture en base. */
+export function createMemoryIntentExtractor(
+  apiKey: string,
+  fetch?: typeof globalThis.fetch,
+): MemoryIntentExtractor {
+  const client = new OpenAI({
+    apiKey,
+    timeout: 12_000,
+    maxRetries: 0,
+    fetch,
+  });
+
+  return async (input, signal) => {
+    const response = await client.responses.create(
+      {
+        model: 'gpt-5.6-luna',
+        store: false,
+        reasoning: { effort: 'none' },
+        max_output_tokens: 1200,
+        instructions: memoryIntentInstructions,
+        input: JSON.stringify(input),
+        text: {
+          format: {
+            type: 'json_schema',
+            name: 'memory_intent',
+            strict: true,
+            schema: strictSchema(intentSchema) as Record<string, unknown>,
+          },
+        },
+      },
+      { signal },
+    );
+
+    if (
+      response.status !== 'completed' ||
+      !response.output_text
+    )
+      throw new Error('Analyse semantique incomplete.');
+
+    return checkedMemoryIntent(
+      JSON.parse(response.output_text),
+      input,
+    );
   };
 }

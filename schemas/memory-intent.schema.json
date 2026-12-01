@@ -1,0 +1,45 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "intent",
+    "topic",
+    "fact",
+    "memoryId",
+    "durationMs",
+    "permanent",
+    "evidence"
+  ],
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": [
+        "remember",
+        "change_retention",
+        "recall",
+        "forget",
+        "do_not_store",
+        "none",
+        "ambiguous"
+      ]
+    },
+    "topic": {
+      "type": ["string", "null"]
+    },
+    "fact": {
+      "type": ["string", "null"]
+    },
+    "memoryId": {
+      "type": ["string", "null"]
+    },
+    "durationMs": {
+      "type": ["integer", "null"]
+    },
+    "permanent": {
+      "type": "boolean"
+    },
+    "evidence": {
+      "type": "string"
+    }
+  }
+}

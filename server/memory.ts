@@ -1,4 +1,10 @@
 import {
+  checkedMemoryIntent,
+  type MemoryIntentInput,
+  type MemoryIntentResult,
+  type MemoryIntentExtractor,
+} from './memory-intent.js';
+import {
   frenchInteger,
   normalizeMemoryNumber,
   normalizedMemoryValue,
@@ -383,6 +389,90 @@ export class PersonalMemory {
     }
   }
   /** Nouvelle clé OpenAI : les extractions suivantes l’utilisent (null : plus d’extraction). */
+  private intentExtractor: MemoryIntentExtractor | null = null;
+
+  setIntentExtractor(extractor: MemoryIntentExtractor | null) {
+    this.intentExtractor = extractor;
+  }
+
+  async analyzeMemoryIntent(
+    scope: Scope,
+    input: MemoryIntentInput,
+    signal?: AbortSignal,
+  ): Promise<MemoryIntentResult | null> {
+    const identity = this.identity(scope);
+    const extractor = this.intentExtractor;
+
+    if (
+      !identity ||
+      !extractor ||
+      this.disposed ||
+      signal?.aborted
+    )
+      return null;
+
+    // Ne jamais transmettre un souvenir d'un autre profil.
+    const memories = this.repository.list(identity.profileId).map(
+      (memory) => ({
+        id: memory.id,
+        topic: memory.topic,
+        fact: memory.fact,
+      }),
+    );
+
+    const request: MemoryIntentInput = {
+      transcript: input.transcript,
+      memories,
+      previousUserText: input.previousUserText,
+    };
+
+    const abort = new AbortController();
+    const cancel = () => abort.abort();
+
+    signal?.addEventListener('abort', cancel, { once: true });
+
+    if (signal?.aborted) abort.abort();
+
+    const timeout = setTimeout(cancel, 12_000);
+    timeout.unref();
+
+    try {
+      if (abort.signal.aborted) return null;
+
+      const stopped = new Promise<never>((_, reject) => {
+        abort.signal.addEventListener(
+          'abort',
+          () => reject(new Error('cancelled')),
+          { once: true },
+        );
+      });
+
+      const result = await Promise.race([
+        extractor(request, abort.signal),
+        stopped,
+      ]);
+
+      const current = this.identity(scope);
+
+      if (
+        abort.signal.aborted ||
+        this.disposed ||
+        !current ||
+        current.profileId !== identity.profileId ||
+        current.version !== identity.version ||
+        this.intentExtractor !== extractor
+      )
+        return null;
+
+      return checkedMemoryIntent(result, request);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', cancel);
+    }
+  }
+
   setExtractor(extractor: MemoryExtractor | null) {
     this.extractor = extractor;
   }

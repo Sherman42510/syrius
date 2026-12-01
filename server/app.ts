@@ -1,3 +1,9 @@
+import { createMemoryIntentExtractor } from './memory-extractor.js';
+import { createMistralMemoryIntentExtractor } from './voice/memory-extractor.js';
+import {
+  createCompatibleMemoryIntentExtractor,
+  withMemoryIntentFallback,
+} from './custom-provider.js';
 import { inspectOrbImage, MAX_ORB_IMAGE_BYTES } from './orb-image.js';
 import {
   constants as orbFileFlags, openSync as openOrbFile,
@@ -476,6 +482,51 @@ export async function createApp(
         ? createMistralMemoryExtractor(key)
         : createMemoryExtractor(key);
   };
+  const plainMemoryIntentExtractor = (
+    provider: MemoryFallback,
+  ) => {
+    if (provider === 'none') return null;
+
+    const key = secretStore.get(
+      provider === 'mistral'
+        ? 'MISTRAL_API_KEY'
+        : 'OPENAI_API_KEY',
+    );
+
+    if (!key) return null;
+
+    return provider === 'mistral'
+      ? createMistralMemoryIntentExtractor(key)
+      : createMemoryIntentExtractor(key);
+  };
+
+  const configuredMemoryIntentExtractor = () => {
+    const settings = customProvider.get();
+
+    if (settings.memoryProvider !== 'custom')
+      return plainMemoryIntentExtractor(
+        settings.memoryProvider,
+      );
+
+    const fallback = plainMemoryIntentExtractor(
+      settings.memoryFallback,
+    );
+
+    const key = customKey();
+
+    if (!key || !settings.baseUrl || !settings.memoryModel)
+      return fallback;
+
+    return withMemoryIntentFallback(
+      createCompatibleMemoryIntentExtractor(
+        key,
+        settings.baseUrl,
+        settings.memoryModel,
+      ),
+      fallback,
+    );
+  };
+
   const configuredMemoryExtractor = () => {
     const settings = customProvider.get();
     if (settings.memoryProvider !== 'custom') return plainMemoryExtractor(settings.memoryProvider);
@@ -587,6 +638,20 @@ export async function createApp(
     (profileId, memoryId) =>
       eraser.memoriesForgotten(profileId, memoryId),
   );
+  const refreshMemoryExtractors = () => {
+    if (options.memoryExtractor) return;
+
+    memory.setExtractor(configuredMemoryExtractor());
+    memory.setIntentExtractor(
+      configuredMemoryIntentExtractor(),
+    );
+  };
+
+  if (!options.memoryExtractor)
+    memory.setIntentExtractor(
+      configuredMemoryIntentExtractor(),
+    );
+
   live.attachMemory(memory);
   secretStore.onChange((name) => {
     const value = secretStore.get(name);
@@ -595,11 +660,11 @@ export async function createApp(
       openaiImageCreator = value ? makeImageCreator(value) : null;
       controller.setSetup({ openaiKey: !!value });
     }
-    if (name === 'CUSTOM_OPENAI_API_KEY' && !options.memoryExtractor)
-      memory.setExtractor(configuredMemoryExtractor());
+    if (name === 'CUSTOM_OPENAI_API_KEY')
+      refreshMemoryExtractors();
     if (name === 'OPENAI_API_KEY' || name === 'MISTRAL_API_KEY') {
       live.setGateway(voiceGateway());
-      if (!options.memoryExtractor) memory.setExtractor(configuredMemoryExtractor());
+      refreshMemoryExtractors();
       controller.setSetup({
         mistralKey: !!secretStore.get('MISTRAL_API_KEY'),
         voiceKey: !!selectedVoiceKey(),
@@ -1354,7 +1419,7 @@ export async function createApp(
     if (!validCustomProviderSettings(request.body))
       return reply.code(400).send({ error: 'Configuration du fournisseur invalide.' });
     customProvider.set(request.body);
-    if (!options.memoryExtractor) memory.setExtractor(configuredMemoryExtractor());
+    refreshMemoryExtractors();
     return customProvider.view(!!customKey());
   });
   app.post(

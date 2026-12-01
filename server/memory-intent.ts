@@ -128,3 +128,36 @@ export function validateMemoryIntent(
 
   return v.durationMs === null && !v.permanent;
 }
+
+export interface MemoryIntentInput {
+  transcript: string;
+  memories: Array<{
+    id: string;
+    topic: string;
+    fact: string;
+  }>;
+  previousUserText?: string;
+}
+
+export type MemoryIntentExtractor = (
+  input: MemoryIntentInput,
+  signal: AbortSignal,
+) => Promise<MemoryIntentResult>;
+
+export function checkedMemoryIntent(
+  value: unknown,
+  input: MemoryIntentInput,
+): MemoryIntentResult {
+  if (!validateMemoryIntent(value, input.transcript))
+    throw new Error('Intention memoire invalide.');
+
+  if (
+    value.memoryId !== null &&
+    !input.memories.some(
+      (memory) => memory.id === value.memoryId,
+    )
+  )
+    throw new Error('Souvenir cible non autorise.');
+
+  return value;
+}

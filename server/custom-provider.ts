@@ -1,3 +1,9 @@
+import intentSchema from '../schemas/memory-intent.schema.json' with { type: 'json' };
+import {
+  memoryIntentInstructions,
+  checkedMemoryIntent,
+  type MemoryIntentExtractor,
+} from './memory-intent.js';
 import OpenAI from 'openai';
 import { validators } from '../shared/validation.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -176,4 +182,114 @@ export function withMemoryFallback(primary: MemoryExtractor, fallback: MemoryExt
       return fallback(input, signal);
     }
   }) satisfies MemoryExtractor;
+}
+
+/** Analyse semantique via un fournisseur compatible OpenAI. */
+export function createCompatibleMemoryIntentExtractor(
+  apiKey: string,
+  baseURL: string,
+  model: string,
+  fetch?: typeof globalThis.fetch,
+): MemoryIntentExtractor {
+  const client = new OpenAI({
+    apiKey,
+    baseURL,
+    timeout: 12_000,
+    maxRetries: 0,
+    fetch,
+  });
+
+  return async (input, signal) => {
+    try {
+      const response = await client.responses.create(
+        {
+          model,
+          store: false,
+          max_output_tokens: 1200,
+          instructions: memoryIntentInstructions,
+          input: JSON.stringify(input),
+          text: {
+            format: {
+              type: 'json_schema',
+              name: 'memory_intent',
+              strict: true,
+              schema: strictSchema(intentSchema) as Record<string, unknown>,
+            },
+          },
+        },
+        { signal },
+      );
+
+      if (
+        response.status !== 'completed' ||
+        !response.output_text
+      )
+        throw new Error('Analyse semantique incomplete.');
+
+      return checkedMemoryIntent(
+        JSON.parse(response.output_text),
+        input,
+      );
+    } catch (error) {
+      if (signal.aborted || !responsesUnknown(error))
+        throw error;
+    }
+
+    const completion = await client.chat.completions.create(
+      {
+        model,
+        messages: [
+          {
+            role: 'system',
+            content: memoryIntentInstructions,
+          },
+          {
+            role: 'user',
+            content: JSON.stringify(input),
+          },
+        ],
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'memory_intent',
+            strict: true,
+            schema: strictSchema(intentSchema) as Record<string, unknown>,
+          },
+        },
+        max_tokens: 1200,
+      },
+      { signal },
+    );
+
+    const choice = completion.choices[0];
+    const content = choice?.message.content;
+
+    if (choice?.finish_reason !== 'stop' || !content)
+      throw new Error('Analyse semantique incomplete.');
+
+    return checkedMemoryIntent(
+      JSON.parse(content),
+      input,
+    );
+  };
+}
+
+export function withMemoryIntentFallback(
+  primary: MemoryIntentExtractor,
+  fallback: MemoryIntentExtractor | null,
+): MemoryIntentExtractor {
+  if (!fallback) return primary;
+
+  return async (input, signal) => {
+    if (signal.aborted)
+      throw new Error('Analyse annulee.');
+
+    try {
+      return await primary(input, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+
+      return fallback(input, signal);
+    }
+  };
 }
