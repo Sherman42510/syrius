@@ -574,7 +574,10 @@ export class PersonalMemory {
     const groups: Fragment[][] = [];
     let current: Fragment[] = [];
 
-    for (const fragment of capture.fragments) {
+    const chronological = [...capture.fragments]
+      .sort((a, b) => a.start - b.start);
+
+    for (const fragment of chronological) {
       if (fragment.role !== 'user') {
         current = [];
         continue;
@@ -594,15 +597,37 @@ export class PersonalMemory {
 
     if (!latest?.length) return null;
 
+    const rejectedIdentity = latest.filter(
+      (fragment) => !same(fragment.identity, identity),
+    ).length;
+
+    const rejectedAge = latest.filter(
+      (fragment) =>
+        capture.offeredAt + fragment.start < requestedAt,
+    ).length;
+
+    const rejectedAttribution = latest.filter(
+      (fragment) => !this.attributable(capture, fragment),
+    ).length;
+
     if (
-      latest.some(
-        (fragment) =>
-          !same(fragment.identity, identity) ||
-          capture.offeredAt + fragment.start < requestedAt ||
-          !this.attributable(capture, fragment),
-      )
-    )
+      rejectedIdentity ||
+      rejectedAge ||
+      rejectedAttribution
+    ) {
+      this.logs?.write(
+        'info',
+        'memory',
+        'Verification attribution vocale',
+        {
+          fragments: latest.length,
+          rejectedIdentity,
+          rejectedAge,
+          rejectedAttribution,
+        },
+      );
       return null;
+    }
 
     const first = latest[0]!;
     const last = latest.at(-1)!;
@@ -689,9 +714,119 @@ export class PersonalMemory {
       .trim();
   }
 
+  private frenchInteger(value: string): number | null {
+    const units = [
+      'zero', 'un', 'deux', 'trois', 'quatre', 'cinq',
+      'six', 'sept', 'huit', 'neuf', 'dix', 'onze',
+      'douze', 'treize', 'quatorze', 'quinze', 'seize',
+      'dix sept', 'dix huit', 'dix neuf',
+    ];
+
+    const tens = [
+      '', '', 'vingt', 'trente', 'quarante',
+      'cinquante', 'soixante',
+    ];
+
+    const under100 = (n: number): string => {
+      if (n < 20) return units[n]!;
+
+      if (n < 70) {
+        const ten = tens[Math.floor(n / 10)]!;
+        const unit = n % 10;
+        return unit === 0 ? ten
+          : unit === 1 ? ten + ' et un'
+          : ten + ' ' + units[unit];
+      }
+
+      if (n < 80)
+        return 'soixante ' +
+          (n === 71 ? 'et onze' : units[n - 60]);
+
+      if (n === 80) return 'quatre vingts';
+
+      return 'quatre vingt ' + units[n - 80];
+    };
+
+    const under1000 = (n: number): string => {
+      if (n < 100) return under100(n);
+
+      const hundred = Math.floor(n / 100);
+      const rest = n % 100;
+
+      const head = hundred === 1
+        ? 'cent'
+        : units[hundred] + (rest === 0 ? ' cents' : ' cent');
+
+      return rest === 0
+        ? head
+        : head + ' ' + under100(rest);
+    };
+
+    const text = this.memoryCommandText(value);
+
+    if (/^\d+$/u.test(text)) {
+      const n = Number(text);
+      return Number.isSafeInteger(n) ? n : null;
+    }
+
+    const parts = text.split(' mille');
+
+    if (parts.length > 2) return null;
+
+    const parseSmall = (word: string): number | null => {
+      for (let n = 0; n < 1000; n++) {
+        if (under1000(n) === word) return n;
+      }
+      return null;
+    };
+
+    if (text === 'mille') return 1000;
+
+    if (text.startsWith('mille ')) {
+      const rest = parseSmall(text.slice(6));
+      return rest !== null ? 1000 + rest : null;
+    }
+
+    if (parts.length === 2) {
+      const high = parseSmall(parts[0]!.trim());
+      const tail = parts[1]!.trim();
+      const low = tail ? parseSmall(tail) : 0;
+
+      return high !== null && high > 0 && low !== null
+        ? high * 1000 + low
+        : null;
+    }
+
+    return parseSmall(text);
+  }
+
   private commandContains(command: string, value: string): boolean {
     const target = this.memoryCommandText(value);
-    return !!target && (` ${command} `).includes(` ${target} `);
+
+    if (!target) return false;
+
+    if ((` ${command} `).includes(` ${target} `))
+      return true;
+
+    const number = this.frenchInteger(target);
+
+    if (number === null) return false;
+
+    // Comparer des expressions numeriques completes,
+    // sans correspondance approximative entre valeurs.
+    const candidates = command.match(
+      /\b(?:(?:\d{1,3}(?: \d{3})+|\d+)|(?:(?:zero|un|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingts?|trente|quarante|cinquante|soixante|cents?|mille|et)(?: |$))+)/gu,
+    ) ?? [];
+
+    return candidates.some((candidate) => {
+      const text = candidate.trim();
+
+      const normalized = /^\d{1,3}(?: \d{3})+$/u.test(text)
+        ? text.replace(/ /gu, '')
+        : text;
+
+      return this.frenchInteger(normalized) === number;
+    });
   }
 
   private spokenMemoryDuration(command: string): number | null {

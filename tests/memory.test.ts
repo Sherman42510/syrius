@@ -1452,3 +1452,81 @@ for (const phrase of [
     );
   });
 }
+
+test('voice memory: reconstructs out-of-order fragments', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(700);
+
+  f.input('part-3', 'est la pomme.', 400, 600);
+  f.input('part-1', 'Retiens que ', 100, 200);
+  f.input('part-2', 'mon fruit prefere ', 200, 400);
+
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    {
+      topic: 'fruit prefere',
+      fact: 'pomme',
+      durationMs: null,
+      permanent: false,
+    },
+  );
+
+  assert.equal(result.status, 'succeeded');
+  assert.equal(
+    f.repository.list(f.alice.id)[0]!.fact,
+    'pomme',
+  );
+  assert.equal(f.repository.list(f.bob.id).length, 0);
+});
+
+
+for (const [spoken, fact, expected] of [
+  ['sept mille quatre cent vingt-neuf', '7429', 'succeeded'],
+  ['7429', 'sept mille quatre cent vingt-neuf', 'succeeded'],
+  ['7 429', '7429', 'succeeded'],
+  ['soixante-dix', '70', 'succeeded'],
+  ['quatre-vingt-dix-neuf', '99', 'succeeded'],
+  ['deux cent cinquante', '250', 'succeeded'],
+  ['sept mille quatre cent vingt-huit', '7429', 'failed'],
+  ['quatre-vingt-dix-neuf', '98', 'failed'],
+] as const) {
+  test(`voice memory: numeric ${spoken} / ${fact}`, async (t) => {
+    const f = await liveFixture(t);
+
+    f.advance(700);
+
+    f.input(
+      'numeric-command',
+      `Retiens mon nombre ${spoken}.`,
+      100,
+      600,
+    );
+
+    f.advance(100);
+
+    const result = await f.memory.rememberWhenReady(
+      f.scope,
+      {
+        topic: 'nombre',
+        fact,
+        durationMs: null,
+        permanent: false,
+      },
+    );
+
+    assert.equal(result.status, expected);
+
+    assert.equal(
+      f.repository.list(f.alice.id).length,
+      expected === 'succeeded' ? 1 : 0,
+    );
+
+    assert.equal(
+      f.repository.list(f.bob.id).length,
+      0,
+    );
+  });
+}
