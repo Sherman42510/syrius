@@ -2390,3 +2390,276 @@ test('merge integration: rejected voice storage does not trigger merging', async
   assert.deepEqual(called, []);
 });
 
+
+const semanticRememberArgs = {
+  topic: 'nombre',
+  fact: '7429',
+  durationMs: null,
+  permanent: false,
+};
+
+const semanticRequest =
+  'Tu pourras garder mon nombre 7429 en memoire ?';
+
+test('semantic voice: natural request requires confirmation', async (t) => {
+  const f = await liveFixture(t);
+
+  let calls = 0;
+
+  f.memory.setIntentExtractor(async (input) => {
+    calls++;
+
+    return {
+      intent: 'remember',
+      topic: 'nombre',
+      fact: '7429',
+      memoryId: null,
+      durationMs: null,
+      permanent: false,
+      evidence: input.transcript,
+    };
+  });
+
+  f.advance(700);
+  f.input('semantic-request', semanticRequest, 100, 600);
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    semanticRememberArgs,
+  );
+
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'failed');
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('semantic voice: valid confirmation stores memory', async (t) => {
+  const f = await liveFixture(t);
+
+  f.memory.setIntentExtractor(async (input) => ({
+    intent: 'remember',
+    topic: 'nombre',
+    fact: '7429',
+    memoryId: null,
+    durationMs: null,
+    permanent: false,
+    evidence: input.transcript,
+  }));
+
+  f.advance(700);
+  f.input('semantic-request', semanticRequest, 100, 600);
+  f.advance(100);
+
+  await f.memory.rememberWhenReady(
+    f.scope,
+    semanticRememberArgs,
+  );
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+
+  f.advance(500);
+  f.input(
+    'semantic-assistant',
+    'Confirmez la memorisation.',
+    850, 1200, true,
+  );
+
+  f.advance(700);
+  f.input(
+    'semantic-confirmation',
+    'Je confirme la memorisation.',
+    1400, 1900,
+  );
+
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    semanticRememberArgs,
+  );
+
+  assert.equal(result.status, 'succeeded');
+
+  const memories = f.repository.list(f.alice.id);
+
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0]!.fact, '7429');
+  assert.equal(memories[0]!.renewOnRecall, true);
+});
+
+test('semantic voice: closing without confirmation prevents extraction', async (t) => {
+  const f = await liveFixture(t);
+
+  f.memory.setIntentExtractor(async (input) => ({
+    intent: 'remember',
+    topic: 'nombre',
+    fact: '7429',
+    memoryId: null,
+    durationMs: null,
+    permanent: false,
+    evidence: input.transcript,
+  }));
+
+  f.advance(700);
+  f.input('semantic-request', semanticRequest, 100, 600);
+  f.advance(100);
+
+  await f.memory.rememberWhenReady(
+    f.scope,
+    semanticRememberArgs,
+  );
+
+  await f.close();
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+  assert.equal(f.extracted.length, 0);
+});
+
+test('semantic voice: unavailable provider prevents storage', async (t) => {
+  const f = await liveFixture(t);
+
+  f.memory.setIntentExtractor(async () => {
+    throw new Error('Provider unavailable');
+  });
+
+  f.advance(700);
+  f.input('semantic-request', semanticRequest, 100, 600);
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    semanticRememberArgs,
+  );
+
+  assert.equal(result.status, 'failed');
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('semantic voice: explicit refusal blocks storage and extraction', async (t) => {
+  const f = await liveFixture(t);
+
+  f.memory.setIntentExtractor(async (input) => ({
+    intent: 'do_not_store',
+    topic: null,
+    fact: null,
+    memoryId: null,
+    durationMs: null,
+    permanent: false,
+    evidence: input.transcript,
+  }));
+
+  f.advance(700);
+  f.input(
+    'semantic-refusal',
+    'Ne memorise pas mon nombre 7429.',
+    100, 600,
+  );
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    semanticRememberArgs,
+  );
+
+  assert.equal(result.status, 'failed');
+
+  await f.close();
+
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+  assert.equal(f.extracted.length, 0);
+});
+
+test('semantic voice: changed identity prevents classification approval', async (t) => {
+  const f = await liveFixture(t);
+
+  let calls = 0;
+
+  f.memory.setIntentExtractor(async (input) => {
+    calls++;
+    f.advance(100, [f.bob.id]);
+
+    return {
+      intent: 'remember',
+      topic: 'nombre',
+      fact: '7429',
+      memoryId: null,
+      durationMs: null,
+      permanent: false,
+      evidence: input.transcript,
+    };
+  });
+
+  f.advance(700);
+  f.input('semantic-request', semanticRequest, 100, 600);
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    semanticRememberArgs,
+  );
+
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'failed');
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+  assert.equal(f.repository.list(f.bob.id).length, 0);
+});
+
+test('semantic voice: invented fact is rejected', async (t) => {
+  const f = await liveFixture(t);
+
+  f.memory.setIntentExtractor(async (input) => ({
+    intent: 'remember',
+    topic: 'nombre',
+    fact: '1234',
+    memoryId: null,
+    durationMs: null,
+    permanent: false,
+    evidence: input.transcript,
+  }));
+
+  f.advance(700);
+  f.input('semantic-request', semanticRequest, 100, 600);
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    semanticRememberArgs,
+  );
+
+  assert.equal(result.status, 'failed');
+  assert.equal(f.repository.list(f.alice.id).length, 0);
+});
+
+test('voice: French spoken integer 7429 is stored directly', async (t) => {
+  const f = await liveFixture(t);
+
+  f.advance(700);
+
+  f.input(
+    'spoken-integer-7429',
+    'Retiens mon nombre sept mille quatre cent vingt-neuf.',
+    100,
+    600,
+  );
+
+  f.advance(100);
+
+  const result = await f.memory.rememberWhenReady(
+    f.scope,
+    {
+      topic: 'nombre',
+      fact: '7429',
+      durationMs: null,
+      permanent: false,
+    },
+  );
+
+  assert.equal(result.status, 'succeeded');
+
+  const memories = f.repository.list(f.alice.id);
+
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0]!.fact, '7429');
+  assert.equal(memories[0]!.renewOnRecall, true);
+});

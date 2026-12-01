@@ -1270,6 +1270,11 @@ export class PersonalMemory {
       return toolFailure('Refus de memorisation respecte.');
     }
 
+    // Bloquer l'extraction avant l'appel asynchrone.
+    // Un changement de profil peut fermer la conversation
+    // pendant que le fournisseur analyse la demande.
+    this.extractionBlockedProfiles.add(identity.profileId);
+
     const intent = await this.analyzeMemoryIntent(
       scope,
       { transcript, memories: [] },
