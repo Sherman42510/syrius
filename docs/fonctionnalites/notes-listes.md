@@ -28,3 +28,9 @@ Le panneau d'administration consulte les données et coche/décoche les articles
 ## Validation
 
 Sur le dépôt complet, avec Node 24 et les dépendances du projet : `npm run check`, `npx tsx --test tests/notes-lists.test.ts`, `npm test`, `npm run build`. Ensuite vérifier le démarrage, l'administration, les profils, les commandes vocales, les notifications sur chaque téléphone et la non-régression des autres fonctionnalités sur une instance de test. L'archive de développement ne contenait pas les dépendances, la configuration Vite complète ni les scripts du dépôt ; le contrôle global doit se faire dans le dépôt d'origine. Ne pas déployer sur la branche consolidée avant validation de la migration et résolution des éventuels conflits.
+
+## Listes de courses et de tâches Home Assistant
+
+Créer les entités todo dans Home Assistant (Shopping List, Local To-do ou autre intégration compatible). Dans Notes & Listes, créer une liste locale vide par la voix si nécessaire, puis associer une entité existante à la liste et confirmer le transfert. Une entité ne peut être associée qu'une fois. L'administrateur doit vérifier les droits d'accès Home Assistant, surtout pour les listes personnelles. Les données locales d'origine sont conservées en archive mais ne sont plus lues ni modifiées après association. En cas d'import incomplet, vérifier les articles côté Home Assistant avant de réessayer ; aucun article local n'est effacé.
+
+Les articles liés sont lus via todo.get_items avec return_response, ajoutés via todo.add_item, cochés ou décochés via todo.update_item, supprimés via todo.remove_item. Les quantités sont encodées dans le libellé séparées par un tiret long. La lecture des articles cochés et non cochés est disponible par la voix. Pas de cache ni de repli sur les données locales en cas de panne. Les notes et notifications restent indépendantes. La création d'entités todo et la gestion des droits restent dans Home Assistant.

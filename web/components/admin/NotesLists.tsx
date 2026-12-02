@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ShoppingCart } from 'lucide-react';
 import type { Profile } from '../../../shared/types';
-import type { NotesSettings, NotesView, NotesNotifyDiscovery } from '../../../shared/notes-lists';
+import type { NotesSettings, NotesView, NotesNotifyDiscovery, NotesTodoDiscovery } from '../../../shared/notes-lists';
 import { request } from '../../api';
 import { ModulePanel, ResourceState } from './shared';
 import { useAdminResource } from './useAdminResource';
@@ -13,6 +13,20 @@ export function NotesLists({profiles,run,hidden,action}:{profiles:readonly Profi
   const load=useCallback(()=>request<NotesView>('/api/admin/notes-lists'),[]);
   const resource=useAdminResource(load);
   const [draft,setDraft]=useState<NotesSettings|null>(null);
+  const [todo,setTodo]=useState<NotesTodoDiscovery|null>(null);
+  const [todoError,setTodoError]=useState('');
+  const [loadingTodo,setLoadingTodo]=useState(false);
+  const [listId,setListId]=useState('');
+  const [todoId,setTodoId]=useState('');
+  const [confirmed,setConfirmed]=useState(false);
+  const [linking,setLinking]=useState(false);
+  const refreshTodo=useCallback(async()=>{
+    setLoadingTodo(true);setTodoError('');setTodo(null);
+    try {setTodo(await request<NotesTodoDiscovery>('/api/admin/notes-lists/todo'));}
+    catch {setTodoError('Découverte des listes Home Assistant impossible.');}
+    finally {setLoadingTodo(false);}
+  },[]);
+  useEffect(()=>{if(!hidden) void refreshTodo();},[hidden,refreshTodo]);
   const [notifications,setNotifications]=useState<NotesNotifyDiscovery|null>(null);
   const [notifyError,setNotifyError]=useState('');
   const [loadingNotify,setLoadingNotify]=useState(false);
@@ -50,9 +64,26 @@ export function NotesLists({profiles,run,hidden,action}:{profiles:readonly Profi
         <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={settings.recipients.length>=10} onClick={()=>setDraft({...settings,recipients:[...settings.recipients,{name:'',service:'',profileId:null}]})}>Ajouter un téléphone</Button>
           <Button disabled={!draft} onClick={()=>void run('Réglages enregistrés.',async()=>{await request<NotesView>('/api/admin/notes-lists/settings',{method:'PUT',body:JSON.stringify(settings)});await resource.reload();setDraft(null);})}>Enregistrer</Button>
           <Button variant="outline" onClick={()=>void resource.reload()}>Actualiser les données</Button></div>
+        <h4>Listes Home Assistant</h4>
+        <p>Associez une liste Cornelius existante à une entité todo. Les articles sont ensuite gérés uniquement dans Home Assistant. Pour une nouvelle liste, créez-la d'abord dans Home Assistant et créez une liste vide du même usage dans Cornelius.</p>
+        <Button variant="outline" disabled={loadingTodo} onClick={()=>void refreshTodo()}>{loadingTodo?'Recherche…':'Actualiser les listes Home Assistant'}</Button>
+        {todoError&&<p role="alert">{todoError}</p>}
+        {todo&&<p>Home Assistant {todo.version??'—'} · {todo.actions.length}/4 actions todo · {todo.entities.length} liste(s)</p>}
+        <div className="space-y-2 border rounded p-3">
+          <select aria-label="Liste Cornelius à associer" value={listId} onChange={e=>{setListId(e.target.value);setConfirmed(false);}}>
+            <option value="">Sélectionner une liste Cornelius</option>
+            {view.lists.filter(l=>!l.todoEntity).map(l=><option key={l.id} value={l.id}>{l.name} — {profiles.find(p=>p.id===l.profileId)?.name??(l.profileId?'Profil':'Foyer')}</option>)}
+          </select>
+          <select aria-label="Liste Home Assistant" value={todoId} onChange={e=>{setTodoId(e.target.value);setConfirmed(false);}}>
+            <option value="">Sélectionner une entité todo</option>
+            {todo?.entities.filter(e=>!view.lists.some(l=>l.todoEntity===e.id)).map(e=><option key={e.id} value={e.id} disabled={!e.available}>{e.name} — {e.id}</option>)}
+          </select>
+          <label className="flex gap-2 items-center"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Je confirme le transfert des articles et l'accès selon les droits de Home Assistant, y compris pour une liste personnelle.</label>
+          <Button disabled={linking||!confirmed||!listId||!todoId||todo?.actions.length!==4||!view.lists.some(l=>l.id===listId&&!l.todoEntity)||!todo.entities.some(e=>e.id===todoId&&e.available)} onClick={()=>{setLinking(true);void run('Liste associée à Home Assistant.',async()=>{await request('/api/admin/notes-lists/todo/link',{method:'POST',body:JSON.stringify({listId,entityId:todoId,importExisting:true,shareConfirmed:true})});await resource.reload();setListId('');setTodoId('');setConfirmed(false);}).finally(()=>setLinking(false));}}>Associer et transférer</Button>
+        </div>
         <h4>Listes enregistrées</h4>
         {view.lists.length===0&&<p>Aucune liste.</p>}
-        {view.lists.map(l=><div key={l.id} className="space-y-1 border rounded p-3"><strong>{l.name} · {profiles.find(p=>p.id===l.profileId)?.name??(l.profileId?'Profil':'Foyer')}</strong>{l.items.map(i=><label key={i.id} className="flex gap-2 items-center"><input type="checkbox" checked={i.checked} onChange={e=>{const checked=e.target.checked;void run('Article actualisé.',async()=>{await request<NotesView>('/api/admin/notes-lists/items/'+encodeURIComponent(i.id),{method:'PUT',body:JSON.stringify({checked})});await resource.reload();});}}/><span className={i.checked?'line-through':''}>{i.text}{i.quantity?' — '+i.quantity:''}</span></label>)}</div>)}
+        {view.lists.map(l=><div key={l.id} className="space-y-1 border rounded p-3"><strong>{l.name} · {profiles.find(p=>p.id===l.profileId)?.name??(l.profileId?'Profil':'Foyer')}</strong>{l.todoEntity&&<p>Home Assistant : {l.todoEntity}</p>}{l.todoError&&<p role="alert">{l.todoError}</p>}{l.items.map(i=><label key={i.id} className="flex gap-2 items-center"><input type="checkbox" checked={i.checked} onChange={e=>{const checked=e.target.checked;void run('Article actualisé.',async()=>{await request<NotesView>((l.todoEntity?'/api/admin/notes-lists/todo/'+encodeURIComponent(l.id)+'/items/':'/api/admin/notes-lists/items/')+encodeURIComponent(i.id),{method:'PUT',body:JSON.stringify({checked})});await resource.reload();});}}/><span className={i.checked?'line-through':''}>{i.text}{i.quantity?' — '+i.quantity:''}</span></label>)}</div>)}
         <h4>Notes enregistrées</h4>{view.notes.length===0&&<p>Aucune note.</p>}{view.notes.map(n=><div key={n.id} className="border rounded p-3"><strong>{n.name} · {profiles.find(p=>p.id===n.profileId)?.name??(n.profileId?'Profil':'Foyer')}</strong><p className="whitespace-pre-wrap">{n.text}</p></div>)}
       </div>;
     }}</ResourceState>

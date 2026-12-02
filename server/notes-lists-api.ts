@@ -3,10 +3,39 @@ import type { NotesSettings } from '../shared/notes-lists.js';
 import { notesKey, type NotesListsRepository } from './notes-lists-store.js';
 import type { ProfileRepository } from './storage.js';
 import { validNotifyEntity, type NotesNotifier } from './notes-notify.js';
+import { validTodoEntity, type NotesTodo } from './notes-todo.js';
 
-export function registerNotesLists(app:FastifyInstance,store:NotesListsRepository,profiles:ProfileRepository,requireAdmin:(request:FastifyRequest,reply:FastifyReply)=>Promise<void>,changed:()=>void,notifier:NotesNotifier) {
+export function registerNotesLists(app:FastifyInstance,store:NotesListsRepository,profiles:ProfileRepository,requireAdmin:(request:FastifyRequest,reply:FastifyReply)=>Promise<void>,changed:()=>void,notifier:NotesNotifier,todo:NotesTodo) {
   const admin={preHandler:requireAdmin};
-  app.get('/api/admin/notes-lists',admin,async()=>store.view());
+  async function view() {
+    const local=store.view();
+    const lists=await Promise.all(local.lists.map(async list=>{
+      const entity=todo.entity(list.id);
+      if(!entity) return list;
+      try { return await todo.hydrate(list); }
+      catch { return {...list,todoEntity:entity,todoError:'Liste Home Assistant inaccessible. Aucun affichage de données anciennes.',items:[]}; }
+    }));
+    return {...local,lists};
+  }
+  app.get('/api/admin/notes-lists',admin,view);
+  app.get('/api/admin/notes-lists/todo',admin,async(_request,reply)=>{
+    try { return await todo.discover(); }
+    catch { return reply.code(502).send({error:'Impossible de récupérer les listes Home Assistant.'}); }
+  });
+  app.post<{Body:{listId:string;entityId:string;importExisting:boolean;shareConfirmed:boolean}}>('/api/admin/notes-lists/todo/link',admin,async(request,reply)=>{
+    const b=request.body;
+    if(!b||typeof b.listId!=='string'||!validTodoEntity(b.entityId)||typeof b.importExisting!=='boolean'||b.shareConfirmed!==true) return reply.code(400).send({error:'Association invalide ou non confirmée.'});
+    const list=store.lists().find(l=>l.id===b.listId);
+    if(!list) return reply.code(404).send({error:'Liste inconnue.'});
+    try { await todo.link(list,b.entityId,b.importExisting); changed(); return await view(); }
+    catch(error) { return reply.code(409).send({error:error instanceof Error?error.message:'Association impossible. Les données locales sont conservées.'}); }
+  });
+  app.put<{Params:{listId:string;id:string};Body:{checked:boolean}}>('/api/admin/notes-lists/todo/:listId/items/:id',admin,async(request,reply)=>{
+    if(typeof request.body?.checked!=='boolean') return reply.code(400).send({error:'État invalide.'});
+    if(!todo.entity(request.params.listId)) return reply.code(404).send({error:'Liste non associée.'});
+    try { await todo.check(request.params.listId,request.params.id,request.body.checked); return await view(); }
+    catch { return reply.code(502).send({error:'Validation non confirmée. Actualisez la liste avant de recommencer.'}); }
+  });
   app.get('/api/admin/notes-lists/notifications',admin,async(_request,reply)=>{
     try { return await notifier.discover(); }
     catch { return reply.code(502).send({error:'Impossible de récupérer les notifications Home Assistant. Vérifiez la connexion et les droits.'}); }
@@ -36,10 +65,12 @@ export function registerNotesLists(app:FastifyInstance,store:NotesListsRepositor
       if(r.profileId!==null&&(typeof r.profileId!=='string'||!profiles.get(r.profileId))) return reply.code(400).send({error:'Profil invalide pour '+r.name});
       names.add(notesKey(r.name));services.add(r.service);
     }
-    store.saveSettings({enabled:s.enabled,recipients:s.recipients.map(r=>({name:r.name.trim(),service:r.service,profileId:r.profileId}))}); changed();return store.view();
+    store.saveSettings({enabled:s.enabled,recipients:s.recipients.map(r=>({name:r.name.trim(),service:r.service,profileId:r.profileId}))}); changed();return view();
   });
   app.put<{Params:{id:string};Body:{checked:boolean}}>('/api/admin/notes-lists/items/:id',admin,async(request,reply)=>{
     if(typeof request.body?.checked!=='boolean') return reply.code(400).send({error:'État invalide.'});
-    if(!store.checkItem(request.params.id,request.body.checked)) return reply.code(404).send({error:'Article introuvable.'});return store.view();
+    const list=store.lists().find(l=>l.items.some(i=>i.id===request.params.id));
+    if(list&&(todo.entity(list.id)||todo.linking(list.id))) return reply.code(409).send({error:'Liste associée à Home Assistant ou transfert en cours.'});
+    if(!store.checkItem(request.params.id,request.body.checked)) return reply.code(404).send({error:'Article introuvable.'});return view();
   });
 }

@@ -14,6 +14,8 @@ export interface NotesItem {
   checked: boolean;
 }
 export interface NotesList {
+  todoEntity?: string;
+  todoError?: string;
   id: string;
   name: string;
   profileId: string | null;
@@ -35,4 +37,10 @@ export interface NotesNotifyDiscovery {
   version: string | null;
   available: boolean;
   entities: { id: string; name: string; available: boolean }[];
+}
+
+export interface NotesTodoDiscovery {
+  version: string | null;
+  actions: string[];
+  entities: {id:string;name:string;available:boolean}[];
 }
