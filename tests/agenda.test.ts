@@ -43,3 +43,37 @@ test('pas de faux succès si HA indisponible', async (t) => { const f = fixture(
 test('création série hebdomadaire confirmée', async (t) => { const f = fixture(t); assert.equal((await f.run('create', { repeat: 'WEEKLY' })).tool.status, 'failed'); assert.equal((await f.run('create', { repeat: 'WEEKLY', confirmed: true })).tool.status, 'succeeded'); assert.deepEqual(f.wsCalls, [{ type: 'calendar/event/create', fields: { entity_id: 'calendar.famille', event: { summary: 'Garage', dtstart: start, dtend: end, description: '', location: '', rrule: 'FREQ=WEEKLY' } } }]); });
 test('rappels persistants sans doublon et sans fuite vers autre profil', async (t) => { const f = fixture(t); const s = f.repo.get(); f.repo.save({ ...s, calendars: s.calendars.map(c => ({ ...c, reminderMinutes: 60, reminderRecipient: 'notify.alice' })) }); f.setEvents([evt]); const sent: string[] = []; const recipients = () => [{ name: 'Alice', service: 'notify.alice', profileId: 'a' }]; const now = () => Date.parse(start) - 3600000; const make = () => new AgendaReminders(f.repo, f.client, recipients, async (e, _title, message) => { sent.push(e + ':' + message); }, zone, now); await make().tick(); assert.equal(sent.length, 2); await make().tick(); assert.equal(sent.length, 2); assert.ok(sent.every(x => x.startsWith('notify.alice:Garage'))); assert.ok(!f.requests.some(r => r.url.includes('calendar.readonly'))); });
 test('rappel après échéance non envoyé', async (t) => { const f = fixture(t); const s = f.repo.get(); f.repo.save({ ...s, calendars: [{ ...s.calendars[0]!, reminderMinutes: 60, reminderRecipient: 'notify.alice' }] }); f.setEvents([evt]); let sent = 0; const r = new AgendaReminders(f.repo, f.client, () => [{ name: 'Alice', service: 'notify.alice', profileId: 'a' }], async () => { sent++; }, zone, () => Date.parse(start) - 3600000 + 121000); await r.tick(); assert.equal(sent, 0); });
+
+const wholeDay = { summary: 'Congés', start: { date: '2026-12-03' }, end: { date: '2026-12-04' }, uid: 'day1' };
+test('ajout horaire pendant un événement journée entière', async (t) => {
+    const f = fixture(t); f.setEvents([wholeDay]);
+    assert.equal((await f.run('create')).tool.status, 'succeeded');
+    assert.equal(f.requests.filter(r => r.method === 'POST').length, 1);
+});
+test('ajout journée entière avec rendez-vous horaire et autre journée entière', async (t) => {
+    const f = fixture(t); f.setEvents([evt, wholeDay]);
+    assert.equal((await f.run('create', { summary: 'Anniversaire', start: '2026-12-03', end: '2026-12-04' })).tool.status, 'succeeded');
+    assert.equal(f.requests.filter(r => r.method === 'POST').length, 1);
+});
+test('doublon exact journée entière toujours détecté', async (t) => {
+    const f = fixture(t); f.setEvents([wholeDay]);
+    assert.equal((await f.run('create', { summary: 'Congés', start: '2026-12-03', end: '2026-12-04' })).tool.status, 'succeeded');
+    assert.ok(f.requests.every(r => r.method !== 'POST'));
+});
+test('déplacement horaire pendant une journée entière autorisé', async (t) => {
+    const f = fixture(t); f.setEvents([evt, wholeDay]);
+    assert.equal((await f.run('update', { confirmed: true, new_start: '2026-12-03T16:00:00+01:00', new_end: '2026-12-03T17:00:00+01:00' })).tool.status, 'succeeded');
+    assert.equal(f.wsCalls.length, 1);
+});
+test('déplacement horaire en conflit avec un autre horaire toujours refusé', async (t) => {
+    const f = fixture(t); f.setEvents([evt, wholeDay, { ...evt, uid: 'uid2', summary: 'Autre', start: { dateTime: '2026-12-03T16:00:00+01:00' }, end: { dateTime: '2026-12-03T17:00:00+01:00' } }]);
+    assert.equal((await f.run('update', { confirmed: true, new_start: '2026-12-03T16:00:00+01:00', new_end: '2026-12-03T17:00:00+01:00' })).tool.status, 'failed');
+    assert.equal(f.wsCalls.length, 0);
+});
+test('disponibilité signale une journée entière sans créneau horaire occupé', async (t) => {
+    const f = fixture(t); f.setEvents([wholeDay]);
+    const r = await f.run('availability');
+    assert.equal(r.tool.status, 'succeeded');
+    assert.equal(r.tool.result?.total, 1);
+    assert.match(JSON.stringify(r.tool), /sans rendez-vous horaire/);
+});
