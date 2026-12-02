@@ -30,10 +30,18 @@ export function registerNotesLists(app:FastifyInstance,store:NotesListsRepositor
     try { await todo.link(list,b.entityId,b.importExisting); changed(); return await view(); }
     catch(error) { return reply.code(409).send({error:error instanceof Error?error.message:'Association impossible. Les données locales sont conservées.'}); }
   });
-  app.put<{Params:{listId:string;id:string};Body:{checked:boolean}}>('/api/admin/notes-lists/todo/:listId/items/:id',admin,async(request,reply)=>{
+  app.post<{Body:{listId:string;expectedEntityId:string;entityId:string;confirmed:boolean}}>('/api/admin/notes-lists/todo/rebind',admin,async(request,reply)=>{
+    const b=request.body;
+    if(!b||typeof b.listId!=='string'||!validTodoEntity(b.expectedEntityId)||!validTodoEntity(b.entityId)||b.confirmed!==true) return reply.code(400).send({error:'Modification invalide ou non confirmée.'});
+    if(!store.lists().some(l=>l.id===b.listId)) return reply.code(404).send({error:'Liste inconnue.'});
+    try { await todo.rebind(b.listId,b.expectedEntityId,b.entityId); changed(); return await view(); }
+    catch(error) { return reply.code(409).send({error:error instanceof Error?error.message:'Modification impossible.'}); }
+  });
+  app.put<{Params:{listId:string;id:string};Body:{checked:boolean;entityId:string}}>('/api/admin/notes-lists/todo/:listId/items/:id',admin,async(request,reply)=>{
     if(typeof request.body?.checked!=='boolean') return reply.code(400).send({error:'État invalide.'});
     if(!todo.entity(request.params.listId)) return reply.code(404).send({error:'Liste non associée.'});
-    try { await todo.check(request.params.listId,request.params.id,request.body.checked); return await view(); }
+    if(!validTodoEntity(request.body.entityId)||request.body.entityId!==todo.entity(request.params.listId)||todo.linking(request.params.listId)) return reply.code(409).send({error:'Association modifiée ou en cours. Actualisez la liste.'});
+    try { await todo.check(request.params.listId,request.params.id,request.body.checked,request.body.entityId); return await view(); }
     catch { return reply.code(502).send({error:'Validation non confirmée. Actualisez la liste avant de recommencer.'}); }
   });
   app.get('/api/admin/notes-lists/notifications',admin,async(_request,reply)=>{

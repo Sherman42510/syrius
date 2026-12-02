@@ -1923,17 +1923,24 @@ export class LiveTransport implements SessionTransport {
     this.finishTool(active, delegation);
   }
   private async runNotesLists(active: ActiveSession, delegation: string, callId: string, name: string, args: unknown) {
-    const profile = this.controller.activeProfile();
+    const agenda = name === 'agenda__manage';
+    const currentProfile = this.controller.activeProfile();
+    // Les calendriers privés ne sont transmis qu'à une personne seule, reconnue et
+    // dans la bonne conversation. Un satellite sans perception lit le foyer uniquement.
+    const profile = agenda && (active.satelliteId || !currentProfile ||
+      currentProfile.id !== active.toolsProfileId || !this.agentAudience(currentProfile.id) ||
+      !sameScope(active.scope, this.controller.scope())) ? null : currentProfile;
     let tool: ToolResult;
     try {
       const outcome = await this.integrations.notesLists!.run({profileId: profile?.id ?? null,
         profileName: profile?.name ?? null, interactionId: active.scope.interactionId, callId}, name, args);
-      tool = outcome.tool;
+      tool = agenda && profile && (!this.agentAudience(profile.id) || !sameScope(active.scope, this.controller.scope()))
+        ? toolFailure('Le profil a changé : vérifiez Home Assistant avant toute nouvelle modification.') : outcome.tool;
       if (outcome.card && !active.satelliteId && !active.closing && !active.finalized)
         if (this.controller.showCard(active.scope, callId, outcome.card, this.now() + 60_000))
           this.append(active, 'card-displayed', cardDisplayRule);
     } catch {
-      tool = toolFailure('Notes et listes indisponibles.');
+      tool = toolFailure(agenda ? 'Agenda indisponible.' : 'Notes et listes indisponibles.');
     }
     this.sendItem(active, callId, tool);
     this.finishTool(active, delegation);

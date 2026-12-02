@@ -54,6 +54,7 @@ Cette page est l’index de la documentation. Elle indique par où commencer, pu
 - [La vision locale](fonctionnalites/vision-locale.md) : décrire ce qui se trouve devant le miroir, sans envoyer d’image.
 - [La génération d’images](fonctionnalites/generation-d-images.md) : dessiner une image à la voix, sur l’ordinateur.
 - [L’envoi par e-mail](fonctionnalites/envoi-par-e-mail.md) : envoyer une image ou un message sur le téléphone d’une personne du foyer.
+- [Agenda & Planning](fonctionnalites/agenda.md) : calendriers Home Assistant, rendez-vous et rappels.
 - [Les alarmes et les rappels](fonctionnalites/alarmes-et-rappels.md) : réveils, minuteurs et pense-bêtes, qui sonnent sur le miroir et sont dits à la bonne personne.
 - [Le lecteur audio](fonctionnalites/lecteur-audio.md) : écouter une radio, un podcast ou un son sur le miroir, et ce que fait le son pendant une conversation.
 - [Home Assistant](fonctionnalites/home-assistant.md) : lumières, prises et capteurs de la maison.

@@ -1,3 +1,4 @@
+import { agendaMigration } from './agenda.js';
 import {
   DEFAULT_ORB_THEME,
   isOrbThemeSettings,
@@ -483,6 +484,7 @@ ${googlePhotosMigration}`,
   memoryInactivityMigration,
   notesListsMigration,
   todoMigration,
+  agendaMigration,
 ];
 
 /** The server owns this connection. Backups include WAL changes via SQLite itself. */
