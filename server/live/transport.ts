@@ -1,3 +1,4 @@
+import type { NotesListsTools } from '../notes-lists-tools.js';
 import { randomUUID } from 'node:crypto';
 import type { HomeAssistant } from '../home-assistant.js';
 import { sameScope, type Agents } from '../agents.js';
@@ -294,6 +295,7 @@ export class LiveTransport implements SessionTransport {
       imageGeneration?: ImageGenerationToolBridge;
       mail?: MailToolBridge;
       alarms?: AlarmsToolBridge;
+      notesLists?: Pick<NotesListsTools, 'tools' | 'handles' | 'run'>;
       player?: PlayerBridge;
       personality?: (profileId: string | null) => PersonalityPreferences;
       /** Modèle de délégation à envoyer (vide : celui du mode) ; sinon celui du contrôleur. */
@@ -557,6 +559,7 @@ export class LiveTransport implements SessionTransport {
       ...(this.integrations.imageGeneration?.tools() ?? []),
       ...(this.integrations.mail?.tools(profileId) ?? []),
       ...(this.integrations.alarms?.tools(profileId) ?? []),
+      ...(this.integrations.notesLists?.tools(profileId) ?? []),
       // Mode voix compris : la caméra s’allume pendant la conversation pour regarder.
       ...(this.vision?.tools() ?? []),
       ...(this.memory?.tools() ?? []),
@@ -1276,6 +1279,11 @@ export class LiveTransport implements SessionTransport {
         void this.runMail(active, delegation, item.call_id, args);
         return;
       }
+      if (this.integrations.notesLists?.handles(name)) {
+        this.beginTool(active, delegation);
+        void this.runNotesLists(active, delegation, item.call_id, name, args);
+        return;
+      }
       if (this.integrations.alarms?.handles(name)) {
         this.beginTool(active, delegation);
         this.runAlarms(active, delegation, item.call_id, name, args);
@@ -1743,6 +1751,22 @@ export class LiveTransport implements SessionTransport {
         error,
       });
       tool = toolFailure('Envoi par e-mail indisponible.');
+    }
+    this.sendItem(active, callId, tool);
+    this.finishTool(active, delegation);
+  }
+  private async runNotesLists(active: ActiveSession, delegation: string, callId: string, name: string, args: unknown) {
+    const profile = this.controller.activeProfile();
+    let tool: ToolResult;
+    try {
+      const outcome = await this.integrations.notesLists!.run({profileId: profile?.id ?? null,
+        profileName: profile?.name ?? null, interactionId: active.scope.interactionId, callId}, name, args);
+      tool = outcome.tool;
+      if (outcome.card && !active.satelliteId && !active.closing && !active.finalized)
+        if (this.controller.showCard(active.scope, callId, outcome.card, this.now() + 60_000))
+          this.append(active, 'card-displayed', cardDisplayRule);
+    } catch {
+      tool = toolFailure('Notes et listes indisponibles.');
     }
     this.sendItem(active, callId, tool);
     this.finishTool(active, delegation);

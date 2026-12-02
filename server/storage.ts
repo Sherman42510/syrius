@@ -1,3 +1,4 @@
+import { notesListsMigration } from './notes-lists-store.js';
 import { voiceUsageMigration } from './voice-usage.js';
 import { satelliteGesturesMigration } from './satellite-gestures.js';
 import { googlePhotosMigration } from './google-photos.js';
@@ -466,6 +467,7 @@ ${googlePhotosMigration}`,
     enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1))
   ) STRICT;
   INSERT OR IGNORE INTO home_assistant_climate (id) VALUES (1);`,
+  notesListsMigration,
 ];
 
 /** The server owns this connection. Backups include WAL changes via SQLite itself. */
