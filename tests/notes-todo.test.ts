@@ -13,23 +13,24 @@ function fixture(t:TestContext){
   t.after(()=>db.close());
   const store=new NotesListsRepository(db), bindings=new NotesTodoBindings(db);
   store.saveSettings({enabled:true,recipients:[{name:'Alice',service:'notify.alice',profileId:'a'}]});
-  const items:Item[]=[]; const requests:AddonHttpRequest[]=[]; const sent:string[]=[];
+  const items:Item[]=[]; const houseItems:Item[]=[]; const requests:AddonHttpRequest[]=[]; const sent:string[]=[];
   let counter=0,offline=false;
   const http:AddonHttpClient={async fetch(r){
     requests.push(r); if(offline) throw new Error('offline');
     const u=new URL(r.url); let data:unknown=[];
     if(u.pathname==='/api/config') data={version:'2026.11.3'};
     else if(u.pathname==='/api/services') data=[{domain:'todo',services:{get_items:{},add_item:{},update_item:{},remove_item:{}}}];
-    else if(u.pathname==='/api/states') data=[{entity_id:'todo.shopping_list',state:'0',attributes:{friendly_name:'Courses'}},{entity_id:'light.room'}];
+    else if(u.pathname==='/api/states') data=[{entity_id:'todo.shopping_list',state:'0',attributes:{friendly_name:'Courses'}},{entity_id:'todo.maison',state:'0',attributes:{friendly_name:'Maison'}},{entity_id:'light.room'}];
     else {
       const body=JSON.parse(String(r.body));
-      assert.equal(body.entity_id,'todo.shopping_list');
-      if(u.pathname.endsWith('/get_items')) {assert.equal(u.search,'?return_response');assert.deepEqual(body.status,['needs_action','completed']);data={changed_states:[],service_response:{'todo.shopping_list':{items:items.map(i=>({...i}))}}};}
-      else if(u.pathname.endsWith('/add_item')) items.push({uid:String(++counter),summary:body.item,status:'needs_action'});
+      assert.ok(['todo.shopping_list','todo.maison'].includes(body.entity_id));
+      const target=body.entity_id==='todo.maison'?houseItems:items;
+      if(u.pathname.endsWith('/get_items')) {assert.equal(u.search,'?return_response');assert.deepEqual(body.status,['needs_action','completed']);data={changed_states:[],service_response:{[body.entity_id]:{items:target.map(i=>({...i}))}}};}
+      else if(u.pathname.endsWith('/add_item')) target.push({uid:String(++counter),summary:body.item,status:'needs_action'});
       else {
-        const i=items.findIndex(i=>i.uid===body.item);assert.notEqual(i,-1);
-        if(u.pathname.endsWith('/remove_item')) items.splice(i,1);
-        else if(u.pathname.endsWith('/update_item')) {if(body.rename!==undefined)items[i]!.summary=body.rename;if(body.status!==undefined)items[i]!.status=body.status;}
+        const i=target.findIndex(i=>i.uid===body.item);assert.notEqual(i,-1);
+        if(u.pathname.endsWith('/remove_item')) target.splice(i,1);
+        else if(u.pathname.endsWith('/update_item')) {if(body.rename!==undefined)target[i]!.summary=body.rename;if(body.status!==undefined)target[i]!.status=body.status;}
         else throw new Error('unexpected action');
       }
     }
@@ -39,13 +40,13 @@ function fixture(t:TestContext){
   const tools=new NotesListsTools(store,async(_r,_title,message)=>{sent.push(message);return 'succeeded';},async()=>toolResult('succeeded','Email'),Date.now,todo);
   const alice={profileId:'a',profileName:'Alice',interactionId:'i',callId:'c'};
   const run=(action:string,extra:Record<string,unknown>={},input=alice)=>tools.run(input,'notes_listes__manage',{action,owner:'foyer',name:null,text:null,quantity:null,...extra});
-  return {store,todo,bindings,items,requests,tools,run,alice,sent,setOffline:()=>{offline=true;}};
+  return {store,todo,bindings,items,houseItems,requests,tools,run,alice,sent,setOffline:()=>{offline=true;}};
 }
 test('découverte et import explicite des articles sans effacer la copie locale',async t=>{
   const f=fixture(t);const list=f.store.createList(null,'Courses');
   f.store.addItem(list.id,'Lait','2 L');f.store.addItem(list.id,'Pain','');
   f.store.checkItem(f.store.lists()[0]!.items[1]!.id,true);
-  const d=await f.todo.discover();assert.equal(d.version,'2026.11.3');assert.equal(d.actions.length,4);assert.equal(d.entities.length,1);
+  const d=await f.todo.discover();assert.equal(d.version,'2026.11.3');assert.equal(d.actions.length,4);assert.equal(d.entities.length,2);
   await assert.rejects(f.todo.link(f.store.lists()[0]!,'todo.shopping_list',false));
   await f.todo.link(f.store.lists()[0]!,'todo.shopping_list',true);
   assert.equal(f.bindings.get(list.id),'todo.shopping_list');assert.equal(f.store.lists()[0]!.items.length,2);
@@ -83,4 +84,33 @@ test('profil privé et conflit d’import : aucune mutation inattendue',async t=
   const before=f.requests.length;
   assert.equal((await f.run('read_list',{owner:'moi',name:'Perso'},{...f.alice,profileId:'b'})).tool.status,'failed');
   assert.equal(f.requests.length,before);
+});
+
+test('réassociation sans transfert ni perte des articles et protection contre une page obsolète',async t=>{
+  const f=fixture(t);const list=f.store.createList(null,'Courses');
+  await f.todo.link(list,'todo.shopping_list',true);
+  f.items.push({uid:'same',summary:'Ancien',status:'completed'});
+  f.houseItems.push({uid:'same',summary:'Maison',status:'needs_action'});
+  const before=f.requests.length;
+  await f.todo.rebind(list.id,'todo.shopping_list','todo.maison');
+  assert.equal(f.bindings.get(list.id),'todo.maison');
+  assert.equal(f.items[0]!.summary,'Ancien');assert.equal(f.houseItems[0]!.summary,'Maison');
+  assert.ok(f.requests.slice(before).every(r=>!r.url.includes('/api/services/todo/')||r.url.includes('/get_items')));
+  assert.deepEqual((await f.run('read_list')).tool.result?.items,[{text:'Maison',quantity:''}]);
+  await assert.rejects(f.todo.check(list.id,'same',true,'todo.shopping_list'),/modifiée/);
+  assert.equal(f.houseItems[0]!.status,'needs_action');
+  assert.equal((await f.run('check_item',{text:'Maison'})).tool.status,'succeeded');
+  assert.equal(f.houseItems[0]!.status,'completed');
+  await assert.rejects(f.todo.rebind(list.id,'todo.shopping_list','todo.maison'));
+  const other=f.store.createList('a','Autre');await f.todo.link(other,'todo.shopping_list',true);
+  await assert.rejects(f.todo.rebind(list.id,'todo.maison','todo.shopping_list'),/déjà associée/);
+  assert.equal(f.bindings.get(other.id),'todo.shopping_list');
+  assert.equal(f.bindings.get(list.id),'todo.maison');
+});
+test('réassociation indisponible : conservation de la référence initiale',async t=>{
+  const f=fixture(t);const list=f.store.createList(null,'Courses');
+  await f.todo.link(list,'todo.shopping_list',true);f.setOffline();
+  await assert.rejects(f.todo.rebind(list.id,'todo.shopping_list','todo.maison'));
+  assert.equal(f.bindings.get(list.id),'todo.shopping_list');
+  assert.equal(f.todo.linking(list.id),false);
 });

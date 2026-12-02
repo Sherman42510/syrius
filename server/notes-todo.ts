@@ -22,6 +22,11 @@ export class NotesTodoBindings {
     if(!validTodoEntity(entityId)) throw new Error('Entité todo invalide.');
     this.db.prepare('INSERT INTO notes_todo_bindings(list_id,entity_id) VALUES(?,?)').run(listId,entityId);
   }
+  rebind(listId:string,expected:string,entityId:string) {
+    if(!validTodoEntity(expected)||!validTodoEntity(entityId)||expected===entityId) throw new Error('Nouvelle entité todo invalide.');
+    const result=this.db.prepare('UPDATE notes_todo_bindings SET entity_id=? WHERE list_id=? AND entity_id=?').run(entityId,listId,expected);
+    if(Number(result.changes)!==1) throw new Error('Association modifiée entre-temps. Actualisez la page.');
+  }
   used(entityId:string):boolean { return !!this.db.prepare('SELECT list_id FROM notes_todo_bindings WHERE entity_id=?').get(entityId); }
 }
 export function createNotesTodo(http:AddonHttpClient,getConfig:()=>Config,bindings:NotesTodoBindings) {
@@ -108,9 +113,10 @@ export function createNotesTodo(http:AddonHttpClient,getConfig:()=>Config,bindin
       return result;
     });
   }
-  async function check(listId:string,uid:string,checked:boolean) {
+  async function check(listId:string,uid:string,checked:boolean,expected?:string) {
     return serial(async()=>{
       const entity=bindings.get(listId); if(!entity) throw new Error('Liste non associée.');
+      if(expected!==undefined&&expected!==entity) throw new Error('Association modifiée. Actualisez la liste.');
       const i=(await read(entity)).find(i=>i.id===uid); if(!i) throw new Error('Article introuvable.');
       if(i.checked!==checked) await call(entity,'update_item',{item:uid,status:checked?'completed':'needs_action'});
       const result=await read(entity);
@@ -147,6 +153,20 @@ export function createNotesTodo(http:AddonHttpClient,getConfig:()=>Config,bindin
       bindings.bind(list.id,entity);
     }); } finally { linking.delete(list.id); }
   }
-  return {discover,read,hydrate,mutate,check,link,linking:(id:string)=>linking.has(id),entity:(id:string)=>bindings.get(id)};
+  async function rebind(listId:string,expected:string,entity:string) {
+    if(!validTodoEntity(expected)||!validTodoEntity(entity)||expected===entity) throw new Error('Nouvelle entité todo invalide.');
+    if(linking.has(listId)) throw new Error('Association en cours.');
+    linking.add(listId);
+    try { await serial(async()=>{
+      if(bindings.get(listId)!==expected) throw new Error('Association modifiée entre-temps. Actualisez la page.');
+      if(bindings.used(entity)) throw new Error('Cette entité est déjà associée à une autre liste.');
+      const d=await discover();
+      if(actions.some(a=>!d.actions.includes(a))||!d.entities.some(e=>e.id===entity&&e.available)) throw new Error('Liste ou actions todo indisponibles.');
+      await read(entity);
+      // Changement de référence uniquement : aucun transfert, aucune suppression HA.
+      bindings.rebind(listId,expected,entity);
+    }); } finally { linking.delete(listId); }
+  }
+  return {discover,read,hydrate,mutate,check,link,rebind,linking:(id:string)=>linking.has(id),entity:(id:string)=>bindings.get(id)};
 }
 export type NotesTodo=ReturnType<typeof createNotesTodo>;
