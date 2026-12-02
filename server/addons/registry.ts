@@ -56,6 +56,7 @@ export const reservedAddonIds: ReadonlySet<string> = new Set([
   'image',
   'mail',
   'memory',
+  'notes_listes',
   'ui',
   'vision',
   'web',

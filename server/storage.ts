@@ -3,6 +3,7 @@ import {
   isOrbThemeSettings,
   type OrbThemeSettings,
 } from '../shared/orb-themes.js';
+import { notesListsMigration } from './notes-lists-store.js';
 import { voiceUsageMigration } from './voice-usage.js';
 import { satelliteGesturesMigration } from './satellite-gestures.js';
 import { googlePhotosMigration } from './google-photos.js';
@@ -479,6 +480,7 @@ ${googlePhotosMigration}`,
   ) STRICT;
   INSERT OR IGNORE INTO orb_theme_preferences (id) VALUES (1);`,
   memoryInactivityMigration,
+  notesListsMigration,
 ];
 
 /** The server owns this connection. Backups include WAL changes via SQLite itself. */
