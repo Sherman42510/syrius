@@ -1,0 +1,37 @@
+name: Cornelius Plus
+version: "0.4.1-27"
+slug: cornelius_plus
+description: Le miroir intelligent de la famille, servi par votre box.
+url: https://github.com/lfpoulain/cornelius-ha
+arch:
+  - amd64
+  - aarch64
+stage: experimental
+startup: application
+boot: manual
+# Images de base Home Assistant : s6-overlay fait office d'init.
+init: false
+# Réseau de l'hôte : annonce mDNS pour les satellites, HTTPS sur le réseau local, et
+# Home Assistant joignable à http://127.0.0.1:8123. Voir DOCS.md, « Les droits demandés ».
+host_network: true
+# Caméra USB branchée sur la box (facultatif : la caméra du navigateur suffit).
+video: true
+ports:
+  3443/tcp: 3443
+webui: "https://[HOST]:[PORT:3443]/admin"
+# Le chien de garde (à activer sur la page de l'application) interroge l'état du serveur.
+watchdog: "https://[HOST]:[PORT:3443]/api/health"
+# La base SQLite est copiée application arrêtée ; les modèles se retéléchargent.
+backup: cold
+backup_exclude:
+  - models
+options:
+  small_machine: auto
+  http_port: 3000
+schema:
+  admin_password: password(8,)
+  openai_api_key: password?
+  small_machine: list(auto|oui|non)
+  http_port: int(1024,65535)
+  camera_index: int(0,)?
+  allowed_hosts: str?

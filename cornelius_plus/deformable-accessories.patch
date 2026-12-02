@@ -1,0 +1,66 @@
+diff --git a/web/components/orb-themes/renderers/glb-renderer.ts b/web/components/orb-themes/renderers/glb-renderer.ts
+index 72abac7..07ad1a7 100644
+--- a/web/components/orb-themes/renderers/glb-renderer.ts
++++ b/web/components/orb-themes/renderers/glb-renderer.ts
+@@ -106,6 +106,12 @@ export function createGlbOrbRenderer(
+   let pompon: Object3D | undefined;
+   let hatBase: { x: number; z: number } | undefined;
+   let pomponBase: { x: number; y: number; rz: number } | undefined;
++  let softCloth: Mesh | undefined;
++  let softPompon: Object3D | undefined;
++  let softPomponBase: Vector3 | undefined;
++  let softTime = 0;
++  let softVoice = 0;
++  let softBend = new Vector3();
+   let accessorySpeech = 0;
+   let accessoryTime = 0;
+   let mixer: AnimationMixer | null = null;
+@@ -166,6 +172,12 @@ export function createGlbOrbRenderer(
+         };
+       }
+ 
++      const cloth = model.getObjectByName('SyriusSoftHatCloth');
++      if (cloth instanceof Mesh && (cloth.morphTargetInfluences?.length ?? 0) === 6) {
++        softCloth = cloth;
++        softPompon = model.getObjectByName('SyriusSoftHatPompon');
++        softPomponBase = softPompon?.position.clone();
++      }
+       model.updateMatrixWorld(true);
+ 
+       const bounds = new Box3()
+@@ -315,6 +327,35 @@ export function createGlbOrbRenderer(
+           pompon.position.x = pomponBase.x + motion * 0.035 * accessorySpeech * Math.cos(t * 15 - 0.9);
+         }
+       }
++      // Optional deformable cloth. The brim and root are never moved here.
++      if (softCloth?.morphTargetInfluences) {
++        const dt = Math.max(0, Math.min(0.1, frame.delta));
++        const listen = Math.max(0, Math.min(1, frame.listening));
++        const think = Math.max(0, Math.min(1, frame.thinking));
++        const speak = Math.max(0, Math.min(1, frame.speaking));
++        const speech = Math.max(0, Math.min(1, frame.speech));
++        if (frame.reducedMotion) {
++          softVoice = 0;
++          softBend.set(0, 0, 0);
++        } else {
++          softTime += dt;
++          softVoice += (speech * speak - softVoice) * (1 - Math.exp(-dt * 10));
++          const t = softTime;
++          const x = 0.08 * Math.sin(t * 1.8) + 0.22 * think * Math.sin(t * 4) + 0.55 * softVoice * Math.sin(t * 13);
++          const y = 0.24 * listen + 0.06 * Math.sin(t * 2) + 0.75 * softVoice * Math.sin(t * 11);
++          const z = 0.05 * Math.sin(t * 1.5) + 0.45 * softVoice * Math.cos(t * 10);
++          softBend.lerp(new Vector3(x, y, z), 1 - Math.exp(-dt * 15));
++        }
++        const {x, y, z} = softBend;
++        const weights = [x, -x, y, -y, z, -z];
++        for (let i = 0; i < 6; i++) softCloth.morphTargetInfluences[i] = Math.max(0, Math.min(1, weights[i]!));
++        if (softPompon && softPomponBase) {
++          softPompon.position.copy(softPomponBase);
++          softPompon.position.x += 0.18 * x;
++          softPompon.position.y += 0.23 * y;
++          softPompon.position.z += 0.16 * z;
++        }
++      }
+       nebula?.update(frame);
+       if (mixer && !frame.reducedMotion) {
+         mixer.update(

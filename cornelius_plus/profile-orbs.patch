@@ -1,0 +1,1692 @@
+diff --git a/server/app.ts b/server/app.ts
+index 54f941e..98d0bca 100644
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -1581,6 +1581,136 @@ export async function createApp(
+   );
+ 
+   registerMemory(app, memory, controller, requireAdmin, eraser);
++
++  app.get<{ Params: { id: string; packId: string } }>(
++    '/api/admin/profiles/:id/orb/:packId/graphics',
++    { preHandler: requireAdmin },
++    async (request, reply) => {
++      const { id, packId } = request.params;
++      const pack = orbPacks.get(packId);
++
++      if (!profiles.get(id) || !pack?.enabled)
++        return reply.code(404).send({
++          error: 'Profil ou orbe introuvable.'
++        });
++
++      const personal = orbPacks.getProfileOrbGraphics(id, packId);
++      const global = controller.snapshot().state.orbTheme;
++      const defaults = pack.manifest.defaults;
++
++      return {
++        pack,
++        custom: personal !== null,
++        settings: personal ?? {
++          ...defaults,
++          ...(global?.nebulaByPack
++            ? { nebulaByPack: global.nebulaByPack }
++            : {}),
++          ...(global?.nebulaStatesByPack
++            ? { nebulaStatesByPack: global.nebulaStatesByPack }
++            : {}),
++        },
++      };
++    },
++  );
++
++  app.put<{
++    Params: { id: string; packId: string };
++    Body: unknown;
++  }>(
++    '/api/admin/profiles/:id/orb/:packId/graphics',
++    { preHandler: requireAdmin },
++    async (request, reply) => {
++      const { id, packId } = request.params;
++      const pack = orbPacks.get(packId);
++
++      if (!profiles.get(id) || !pack?.enabled)
++        return reply.code(404).send({
++          error: 'Profil ou orbe introuvable.'
++        });
++
++      const body = request.body;
++
++      if (body !== null && !isOrbThemeSettings(body))
++        return reply.code(400).send({
++          error: 'Reglages graphiques invalides.'
++        });
++
++      try {
++        orbPacks.setProfileOrbGraphics(id, packId, body);
++      } catch {
++        return reply.code(400).send({
++          error: 'Reglages graphiques incompatibles.'
++        });
++      }
++
++      controller.publish();
++
++      return { ok: true };
++    },
++  );
++
++
++  app.get<{ Params: { id: string } }>(
++    '/api/admin/profiles/:id/orb',
++    { preHandler: requireAdmin },
++    async (request, reply) => {
++      const id = request.params.id;
++
++      if (!profiles.get(id))
++        return reply.code(404).send({
++          error: 'Profil introuvable.'
++        });
++
++      return {
++        packId: orbPacks.getProfileOrbId(id),
++        packs: orbPacks.list().filter(pack => pack.enabled),
++      };
++    },
++  );
++
++  app.put<{
++    Params: { id: string };
++    Body: { packId: string | null };
++  }>(
++    '/api/admin/profiles/:id/orb',
++    { preHandler: requireAdmin },
++    async (request, reply) => {
++      const id = request.params.id;
++
++      if (!profiles.get(id))
++        return reply.code(404).send({
++          error: 'Profil introuvable.'
++        });
++
++      const body = request.body;
++
++      if (
++        !body ||
++        typeof body !== 'object' ||
++        Object.keys(body).length !== 1 ||
++        (body.packId !== null && !isOrbPackId(body.packId))
++      )
++        return reply.code(400).send({
++          error: 'Selection orbe invalide.'
++        });
++
++      try {
++        orbPacks.setProfileOrb(id, body.packId);
++      } catch {
++        return reply.code(400).send({
++          error: 'Pack absent ou desactive.'
++        });
++      }
++
++      controller.publish();
++
++      return {
++        packId: orbPacks.getProfileOrbId(id),
++      };
++    },
++  );
++
+   app.get('/api/admin/profiles', { preHandler: requireAdmin }, async () => profiles.list());
+   app.post('/api/admin/profiles', { preHandler: requireAdmin }, async (request, reply) => {
+     if (!newProfileSchema(request.body))
+@@ -2164,6 +2294,15 @@ export async function createApp(
+     );
+   }
+ 
++  controller.setProfileOrbResolver(
++    profileId => orbPacks.getProfileOrb(profileId),
++  );
++
++  controller.setProfileOrbGraphicsResolver(
++    (profileId, packId) =>
++      orbPacks.getProfileOrbGraphics(profileId, packId),
++  );
++
+   syncActiveOrbPack();
+ 
+   app.get<{ Params: { id: string } }>(
+diff --git a/server/controller.ts b/server/controller.ts
+index 2647935..4484a85 100644
+--- a/server/controller.ts
++++ b/server/controller.ts
+@@ -258,6 +258,37 @@ export class SessionController {
+   private wakeWordEnabled = false;
+   private advancedAudioBuffer = false;
+   private activeOrbPack: InstalledOrbPack | null = null;
++
++  private profileOrbResolver:
++    ((profileId: string) => InstalledOrbPack | null) | null = null;
++
++  setProfileOrbResolver(
++    resolver: (profileId: string) => InstalledOrbPack | null,
++  ): void {
++    this.profileOrbResolver = resolver;
++    this.publish();
++  }
++
++  private profileOrbGraphicsResolver:
++    ((profileId: string, packId: string) => OrbThemeSettings | null)
++    | null = null;
++
++  setProfileOrbGraphicsResolver(
++    resolver: (profileId: string, packId: string) =>
++      OrbThemeSettings | null,
++  ): void {
++    this.profileOrbGraphicsResolver = resolver;
++    this.publish();
++  }
++
++  private resolveSessionOrb(): InstalledOrbPack | null {
++    if (
++      !this.profile ||
++      !['connecting', 'ready', 'closing'].includes(this.session.phase)
++    ) return null;
++
++    return this.profileOrbResolver?.(this.profile.id) ?? null;
++  }
+   private orbTheme: OrbThemeSettings = { ...DEFAULT_ORB_THEME };
+   private orbScale = ORB_SCALE_DEFAULT;
+   private voiceProvider: VoiceProvider = 'openai';
+@@ -459,6 +490,30 @@ export class SessionController {
+     // Mode voix : aucune minuterie de présence ; l’image courante suffit à l’affichage.
+     const engaged = voice ? healthy && this.observation!.engaged : this.isEngaged();
+     const visibleCards = this.cards.filter((card) => card.expiresAt > now && this.current(card));
++    const sessionOrbPack = this.resolveSessionOrb();
++
++    const personalGraphics = sessionOrbPack && this.profile
++      ? this.profileOrbGraphicsResolver?.(
++          this.profile.id,
++          sessionOrbPack.manifest.id,
++        ) ?? null
++      : null;
++
++    const sessionOrbTheme = sessionOrbPack
++      ? {
++          ...sessionOrbPack.manifest.defaults,
++          ...(this.orbTheme.nebulaByPack
++            ? { nebulaByPack: this.orbTheme.nebulaByPack }
++            : {}),
++          ...(this.orbTheme.nebulaStatesByPack
++            ? { nebulaStatesByPack: this.orbTheme.nebulaStatesByPack }
++            : {}),
++          ...(personalGraphics ?? {}),
++          quality: this.orbTheme.quality,
++          graphics: this.orbTheme.graphics,
++        }
++      : undefined;
++
+     const state: MirrorState = {
+       setup: { ...this.setup },
+       openaiBlocked: this.isOpenAIBlocked(),
+@@ -466,6 +521,8 @@ export class SessionController {
+       advancedAudioBuffer: this.advancedAudioBuffer,
+       orbTheme: { ...this.orbTheme },
+       activeOrbPack: this.activeOrbPack,
++      sessionOrbPack,
++      ...(sessionOrbTheme ? { sessionOrbTheme } : {}),
+       orbScale: this.orbScale,
+       screensaver: {
+         ...this.screensaver,
+diff --git a/server/orb-packs-store.ts b/server/orb-packs-store.ts
+index 2993ddc..ba5cbb6 100644
+--- a/server/orb-packs-store.ts
++++ b/server/orb-packs-store.ts
+@@ -1,3 +1,8 @@
++import {
++  isOrbThemeSettings,
++  type OrbThemeSettings,
++} from '../shared/orb-themes.js';
++
+ import type { DatabaseSync } from 'node:sqlite';
+ 
+ import {
+@@ -25,6 +30,22 @@ export class OrbPacksStore {
+           ON DELETE SET NULL
+       ) STRICT;
+ 
++      CREATE TABLE IF NOT EXISTS profile_orb_preferences (
++        profile_id TEXT PRIMARY KEY
++          REFERENCES profiles(id) ON DELETE CASCADE,
++        pack_id TEXT NOT NULL
++          REFERENCES orb_packs(id) ON DELETE CASCADE
++      ) STRICT;
++
++      CREATE TABLE IF NOT EXISTS profile_orb_graphics (
++        profile_id TEXT NOT NULL
++          REFERENCES profiles(id) ON DELETE CASCADE,
++        pack_id TEXT NOT NULL
++          REFERENCES orb_packs(id) ON DELETE CASCADE,
++        settings TEXT NOT NULL CHECK (json_valid(settings)),
++        PRIMARY KEY (profile_id, pack_id)
++      ) STRICT;
++
+       INSERT OR IGNORE INTO orb_pack_selection
+         (id, pack_id)
+       VALUES (1, NULL);
+@@ -186,6 +207,111 @@ export class OrbPacksStore {
+     `).run(id);
+   }
+ 
++  getProfileOrbId(profileId: string): string | null {
++    const row = this.db.prepare(
++      'SELECT pack_id FROM profile_orb_preferences WHERE profile_id = ?'
++    ).get(profileId);
++
++    return typeof row?.pack_id === 'string'
++      ? row.pack_id
++      : null;
++  }
++
++  getProfileOrb(profileId: string): InstalledOrbPack | null {
++    const id = this.getProfileOrbId(profileId);
++    const pack = id ? this.get(id) : null;
++    return pack?.enabled ? pack : null;
++  }
++
++  setProfileOrb(profileId: string, packId: string | null): void {
++    if (!this.db.prepare(
++      'SELECT id FROM profiles WHERE id = ?'
++    ).get(profileId)) {
++      throw new Error('Profil introuvable.');
++    }
++
++    if (packId === null) {
++      this.db.prepare(
++        'DELETE FROM profile_orb_preferences WHERE profile_id = ?'
++      ).run(profileId);
++      return;
++    }
++
++    const pack = this.get(packId);
++
++    if (!pack || !pack.enabled) {
++      throw new Error('Pack absent ou desactive.');
++    }
++
++    this.db.prepare(`
++      INSERT INTO profile_orb_preferences (profile_id, pack_id)
++      VALUES (?, ?)
++      ON CONFLICT(profile_id) DO UPDATE SET
++        pack_id = excluded.pack_id
++    `).run(profileId, packId);
++  }
++
++  getProfileOrbGraphics(
++    profileId: string,
++    packId: string,
++  ): OrbThemeSettings | null {
++    const row = this.db.prepare(`
++      SELECT settings FROM profile_orb_graphics
++      WHERE profile_id = ? AND pack_id = ?
++    `).get(profileId, packId);
++
++    if (!row) return null;
++
++    try {
++      const settings = JSON.parse(String(row.settings));
++      return isOrbThemeSettings(settings) ? settings : null;
++    } catch {
++      return null;
++    }
++  }
++
++  setProfileOrbGraphics(
++    profileId: string,
++    packId: string,
++    settings: OrbThemeSettings | null,
++  ): void {
++    if (!this.db.prepare(
++      'SELECT id FROM profiles WHERE id = ?'
++    ).get(profileId)) {
++      throw new Error('Profil introuvable.');
++    }
++
++    const pack = this.get(packId);
++
++    if (!pack || !pack.enabled) {
++      throw new Error('Pack absent ou desactive.');
++    }
++
++    if (settings === null) {
++      this.db.prepare(`
++        DELETE FROM profile_orb_graphics
++        WHERE profile_id = ? AND pack_id = ?
++      `).run(profileId, packId);
++      return;
++    }
++
++    if (
++      !isOrbThemeSettings(settings) ||
++      settings.theme !== pack.manifest.baseTheme ||
++      !pack.manifest.modes.includes(settings.renderMode)
++    ) {
++      throw new Error('Reglages graphiques invalides.');
++    }
++
++    this.db.prepare(`
++      INSERT INTO profile_orb_graphics
++        (profile_id, pack_id, settings)
++      VALUES (?, ?, ?)
++      ON CONFLICT(profile_id, pack_id) DO UPDATE SET
++        settings = excluded.settings
++    `).run(profileId, packId, JSON.stringify(settings));
++  }
++
+   restoreOriginal(): void {
+     this.activate(null);
+   }
+diff --git a/shared/types.ts b/shared/types.ts
+index a04c4f7..a03b12b 100644
+--- a/shared/types.ts
++++ b/shared/types.ts
+@@ -123,6 +123,9 @@ export interface MirrorState {
+   /** Taille de l’orbe sur le miroir, en pourcentage (100 : taille d’origine). Absent : 100. */
+   orbTheme?: OrbThemeSettings;
+   activeOrbPack?: import('./orb-packs.js').InstalledOrbPack | null;
++  /** Apparence temporaire de la conversation. */
++  sessionOrbPack?: import('./orb-packs.js').InstalledOrbPack | null;
++  sessionOrbTheme?: OrbThemeSettings;
+   orbScale?: number;
+   /** Écran de veille (peintures et photos) ; absent des anciens serveurs : désactivé. */
+   screensaver?: ScreensaverState;
+diff --git a/tests/controller.test.ts b/tests/controller.test.ts
+index 04db3cb..648a840 100644
+--- a/tests/controller.test.ts
++++ b/tests/controller.test.ts
+@@ -1,3 +1,7 @@
++import { OrbPacksStore } from '../server/orb-packs-store.js';
++import { DEFAULT_ORB_PACK_EFFECTS } from '../shared/orb-packs.js';
++import { DEFAULT_ORB_THEME } from '../shared/orb-themes.js';
++
+ import assert from 'node:assert/strict';
+ import test, { type TestContext } from 'node:test';
+ import type { ImageCard, LunaCardRequest, PerceptionObservation, Scope } from '../shared/types.js';
+@@ -1918,3 +1922,208 @@ test('un diagnostic d’admission disparaît avec sa cause', (t) => {
+   assert.equal(f.transport.opened.length, 0);
+   assert.equal(f.state().diagnostic, null);
+ });
++
++
++function orbProfileFixture(t: TestContext) {
++  const f = fixture(t);
++  const store = new OrbPacksStore(f.db);
++
++  function install(id: string) {
++    return store.install({
++      formatVersion: 1,
++      id,
++      name: id,
++      version: '1.0.0',
++      engine: 'builtin',
++      baseTheme: 'energy',
++      modes: ['2d', '3d'],
++      defaults: {
++        ...DEFAULT_ORB_THEME,
++        theme: 'energy',
++      },
++      effects: {
++        ...DEFAULT_ORB_PACK_EFFECTS,
++      },
++    });
++  }
++
++  const household = install('orb-household');
++  const alicePack = install('orb-alice');
++  const bobPack = install('orb-bob');
++
++  store.activate(household.manifest.id);
++
++  store.setProfileOrb(
++    f.alice.id,
++    alicePack.manifest.id,
++  );
++
++  store.setProfileOrb(
++    f.bob.id,
++    bobPack.manifest.id,
++  );
++
++  f.controller.setActiveOrbPack(household);
++
++  f.controller.setProfileOrbResolver(
++    id => store.getProfileOrb(id),
++  );
++
++  f.controller.setProfileOrbGraphicsResolver(
++    (id, packId) =>
++      store.getProfileOrbGraphics(id, packId),
++  );
++
++  return { ...f, store, household, alicePack, bobPack };
++}
++
++test('Orbes personnelles : foyer au repos', t => {
++  const f = orbProfileFixture(t);
++
++  assert.equal(f.state().session.phase, 'idle');
++  assert.equal(f.state().sessionOrbPack, null);
++  assert.equal(
++    f.state().activeOrbPack?.manifest.id,
++    'orb-household',
++  );
++});
++
++test('Orbes personnelles : Alice pendant la conversation', t => {
++  const f = orbProfileFixture(t);
++
++  f.engage([f.alice.id]);
++  f.ready();
++
++  assert.equal(
++    f.state().sessionOrbPack?.manifest.id,
++    'orb-alice',
++  );
++
++  assert.equal(
++    f.state().activeOrbPack?.manifest.id,
++    'orb-household',
++  );
++
++  assert.equal(f.transport.opened.length, 1);
++});
++
++test('Orbes personnelles : Bob pendant la conversation', t => {
++  const f = orbProfileFixture(t);
++
++  f.engage([f.bob.id]);
++  f.ready();
++
++  assert.equal(
++    f.state().sessionOrbPack?.manifest.id,
++    'orb-bob',
++  );
++});
++
++test('Orbes personnelles : visiteur anonyme', t => {
++  const f = orbProfileFixture(t);
++
++  f.engage([null]);
++  f.ready();
++
++  assert.equal(f.state().sessionOrbPack, null);
++  assert.equal(
++    f.state().activeOrbPack?.manifest.id,
++    'orb-household',
++  );
++});
++
++test('Orbes personnelles : changement explicite de profil', t => {
++  const f = orbProfileFixture(t);
++
++  f.engage([f.alice.id]);
++  f.ready();
++
++  f.observe({
++    people: [
++      { trackId: 'alice', profileId: f.alice.id },
++      { trackId: 'bob', profileId: f.bob.id },
++    ],
++  });
++
++  f.controller.command({
++    type: 'select_profile',
++    profileId: f.bob.id,
++  });
++
++  assert.equal(f.state().activeProfile?.id, f.bob.id);
++
++  assert.equal(
++    f.state().sessionOrbPack?.manifest.id,
++    'orb-bob',
++  );
++});
++
++test('Orbes personnelles : pack desactive', t => {
++  const f = orbProfileFixture(t);
++
++  f.engage([f.alice.id]);
++  f.ready();
++
++  f.store.setEnabled('orb-alice', false);
++
++  assert.equal(f.state().sessionOrbPack, null);
++
++  assert.equal(
++    f.state().activeOrbPack?.manifest.id,
++    'orb-household',
++  );
++});
++
++test('Orbes personnelles : isolation graphique du foyer', t => {
++  const f = orbProfileFixture(t);
++
++  const globalBefore = f.state().orbTheme;
++
++  f.store.setProfileOrbGraphics(
++    f.alice.id,
++    'orb-alice',
++    {
++      ...f.alicePack.manifest.defaults,
++      primaryColor: '#ff0000',
++      brightness: 45,
++      speed: 150,
++      dynamicColors: false,
++    },
++  );
++
++  f.engage([f.alice.id]);
++  f.ready();
++
++  const personal = f.state().sessionOrbTheme;
++
++  assert.equal(personal?.primaryColor, '#ff0000');
++  assert.equal(personal?.brightness, 45);
++  assert.equal(personal?.speed, 150);
++
++  assert.deepEqual(f.state().orbTheme, globalBefore);
++  assert.equal(f.store.activeId(), 'orb-household');
++});
++
++test('Orbes personnelles : retour au foyer apres fermeture', t => {
++  const f = orbProfileFixture(t);
++
++  f.engage([f.alice.id]);
++  f.ready();
++
++  assert.equal(
++    f.state().sessionOrbPack?.manifest.id,
++    'orb-alice',
++  );
++
++  f.controller.command({ type: 'stop' });
++  f.acknowledgeClose();
++
++  assert.equal(f.state().session.phase, 'idle');
++  assert.equal(f.state().sessionOrbPack, null);
++  assert.equal(f.state().sessionOrbTheme, undefined);
++
++  assert.equal(
++    f.state().activeOrbPack?.manifest.id,
++    'orb-household',
++  );
++});
+diff --git a/tests/orb-packs-api.test.ts b/tests/orb-packs-api.test.ts
+index 57bfce4..cab7664 100644
+--- a/tests/orb-packs-api.test.ts
++++ b/tests/orb-packs-api.test.ts
+@@ -268,3 +268,73 @@ test('Orb Packs : parcours complet API GLB', async t => {
+ 
+   assert.equal(missing.statusCode, 404);
+ });
++
++
++test('Orbes personnelles : authentification API', async t => {
++  const { app } = await createApp(
++    {
++      databasePath: ':memory:',
++      openaiKey: 'test-key',
++      perceptionToken: 'p'.repeat(40),
++      imageGenerationToken: 'i'.repeat(40),
++      adminPassword: password,
++      origins: [origin],
++      secureCookies: false,
++    },
++    { timers: false },
++  );
++
++  await app.ready();
++  t.after(async () => { await app.close(); });
++
++  const base = '/api/admin/profiles/profile-test/orb';
++
++  for (const url of [
++    base,
++    base + '/orb-test/graphics',
++  ]) {
++    const read = await app.inject({
++      method: 'GET',
++      url,
++    });
++
++    assert.equal(read.statusCode, 401);
++
++    const write = await app.inject({
++      method: 'PUT',
++      url,
++      headers: { origin },
++      payload: { packId: null },
++    });
++
++    assert.equal(write.statusCode, 401);
++  }
++
++  const login = await app.inject({
++    method: 'POST',
++    url: '/api/login',
++    headers: { origin },
++    payload: { password },
++  });
++
++  assert.equal(login.statusCode, 200);
++
++  const session = login.cookies.find(
++    cookie => cookie.name === 'cornelius_admin',
++  );
++
++  assert.ok(session);
++
++  const headers = {
++    origin,
++    cookie: session.name + '=' + session.value,
++  };
++
++  const missing = await app.inject({
++    method: 'GET',
++    url: base,
++    headers,
++  });
++
++  assert.equal(missing.statusCode, 404);
++});
+diff --git a/tests/orb-packs-store.test.ts b/tests/orb-packs-store.test.ts
+index 4c5d024..362f1f5 100644
+--- a/tests/orb-packs-store.test.ts
++++ b/tests/orb-packs-store.test.ts
+@@ -17,6 +17,16 @@ import {
+ function setup() {
+   const db = new DatabaseSync(':memory:');
+ 
++  db.exec('PRAGMA foreign_keys = ON;');
++
++  db.exec(`
++    CREATE TABLE profiles (
++      id TEXT PRIMARY KEY,
++      name TEXT NOT NULL,
++      created_at INTEGER NOT NULL
++    ) STRICT;
++  `);
++
+   return {
+     db,
+     store: new OrbPacksStore(db),
+@@ -194,3 +204,334 @@ test('Preferences conservees entre instances', () => {
+ 
+   db.close();
+ });
++
++
++function createOrbProfile(
++  db: DatabaseSync,
++  id = 'profile-test',
++) {
++  db.prepare(
++    'INSERT INTO profiles (id, name, created_at) VALUES (?, ?, ?)'
++  ).run(id, id, Date.now());
++}
++
++test('Orbe personnelle sans modifier le foyer', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  store.install(manifest());
++  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
++
++  assert.equal(store.activeId(), null);
++  assert.equal(
++    store.getProfileOrb('profile-test')?.manifest.id,
++    'syrius-plasma-hd',
++  );
++
++  db.close();
++});
++
++test('Orbes independantes entre profils', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db, 'profile-a');
++  createOrbProfile(db, 'profile-b');
++
++  store.install(manifest());
++  store.install({
++    ...manifest(),
++    id: 'syrius-lotus-test',
++  });
++
++  store.setProfileOrb('profile-a', 'syrius-plasma-hd');
++  store.setProfileOrb('profile-b', 'syrius-lotus-test');
++
++  assert.equal(
++    store.getProfileOrbId('profile-a'),
++    'syrius-plasma-hd',
++  );
++
++  assert.equal(
++    store.getProfileOrbId('profile-b'),
++    'syrius-lotus-test',
++  );
++
++  assert.equal(store.activeId(), null);
++
++  db.close();
++});
++
++test('Preference personnelle conservee entre instances', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  store.install(manifest());
++  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
++
++  const reopened = new OrbPacksStore(db);
++
++  assert.equal(
++    reopened.getProfileOrbId('profile-test'),
++    'syrius-plasma-hd',
++  );
++
++  db.close();
++});
++
++test('Retour a lorbe generale du foyer', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  store.install(manifest());
++  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
++  store.setProfileOrb('profile-test', null);
++
++  assert.equal(store.getProfileOrbId('profile-test'), null);
++  assert.equal(store.getProfileOrb('profile-test'), null);
++
++  db.close();
++});
++
++test('Orbe personnelle desactivee ou supprimee', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  store.install(manifest());
++  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
++
++  store.setEnabled('syrius-plasma-hd', false);
++
++  assert.equal(store.getProfileOrb('profile-test'), null);
++
++  store.remove('syrius-plasma-hd');
++
++  assert.equal(store.getProfileOrbId('profile-test'), null);
++
++  db.close();
++});
++
++test('Suppression automatique des preferences du profil', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  store.install(manifest());
++  store.setProfileOrb('profile-test', 'syrius-plasma-hd');
++
++  db.prepare(
++    'DELETE FROM profiles WHERE id = ?'
++  ).run('profile-test');
++
++  assert.equal(store.getProfileOrbId('profile-test'), null);
++  assert.equal(store.list().length, 1);
++
++  db.close();
++});
++
++test('Selection personnelle invalide refusee', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  store.install(manifest());
++
++  assert.throws(() =>
++    store.setProfileOrb('profil-inconnu', 'syrius-plasma-hd')
++  );
++
++  assert.throws(() =>
++    store.setProfileOrb('profile-test', 'pack-inconnu')
++  );
++
++  store.setEnabled('syrius-plasma-hd', false);
++
++  assert.throws(() =>
++    store.setProfileOrb('profile-test', 'syrius-plasma-hd')
++  );
++
++  db.close();
++});
++
++
++test('Reglages graphiques independants entre profils', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db, 'profile-a');
++  createOrbProfile(db, 'profile-b');
++
++  const pack = store.install(manifest());
++  const id = pack.manifest.id;
++  const defaults = pack.manifest.defaults;
++
++  store.setProfileOrbGraphics('profile-a', id, {
++    ...defaults,
++    primaryColor: '#ff0000',
++    brightness: 70,
++    speed: 150,
++  });
++
++  store.setProfileOrbGraphics('profile-b', id, {
++    ...defaults,
++    primaryColor: '#00ff00',
++    brightness: 40,
++    speed: 50,
++  });
++
++  const a = store.getProfileOrbGraphics('profile-a', id);
++  const b = store.getProfileOrbGraphics('profile-b', id);
++
++  assert.equal(a?.primaryColor, '#ff0000');
++  assert.equal(a?.brightness, 70);
++  assert.equal(a?.speed, 150);
++
++  assert.equal(b?.primaryColor, '#00ff00');
++  assert.equal(b?.brightness, 40);
++  assert.equal(b?.speed, 50);
++
++  assert.deepEqual(store.get(id)?.manifest.defaults, defaults);
++  assert.equal(store.activeId(), null);
++
++  db.close();
++});
++
++test('Reglages memorises pour chaque orbe du profil', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  const first = store.install(manifest());
++  const second = store.install({
++    ...manifest(),
++    id: 'syrius-lotus-test',
++  });
++
++  store.setProfileOrbGraphics(
++    'profile-test',
++    first.manifest.id,
++    { ...first.manifest.defaults, brightness: 50 },
++  );
++
++  store.setProfileOrbGraphics(
++    'profile-test',
++    second.manifest.id,
++    { ...second.manifest.defaults, brightness: 90 },
++  );
++
++  const reopened = new OrbPacksStore(db);
++
++  assert.equal(
++    reopened.getProfileOrbGraphics(
++      'profile-test', first.manifest.id,
++    )?.brightness,
++    50,
++  );
++
++  assert.equal(
++    reopened.getProfileOrbGraphics(
++      'profile-test', second.manifest.id,
++    )?.brightness,
++    90,
++  );
++
++  db.close();
++});
++
++test('Reinitialisation des reglages graphiques personnels', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  const pack = store.install(manifest());
++  const id = pack.manifest.id;
++
++  store.setProfileOrb('profile-test', id);
++
++  store.setProfileOrbGraphics('profile-test', id, {
++    ...pack.manifest.defaults,
++    brightness: 30,
++  });
++
++  store.setProfileOrbGraphics('profile-test', id, null);
++
++  assert.equal(
++    store.getProfileOrbGraphics('profile-test', id),
++    null,
++  );
++
++  assert.equal(store.getProfileOrbId('profile-test'), id);
++
++  db.close();
++});
++
++test('Reglages graphiques invalides refuses', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db);
++
++  const pack = store.install(manifest());
++  const id = pack.manifest.id;
++
++  assert.throws(() =>
++    store.setProfileOrbGraphics('profile-test', id, {
++      ...pack.manifest.defaults,
++      brightness: 500,
++    })
++  );
++
++  assert.throws(() =>
++    store.setProfileOrbGraphics('profile-test', id, {
++      ...pack.manifest.defaults,
++      primaryColor: 'invalid',
++    })
++  );
++
++  assert.equal(
++    store.getProfileOrbGraphics('profile-test', id),
++    null,
++  );
++
++  db.close();
++});
++
++test('Suppression en cascade des reglages graphiques', () => {
++  const { db, store } = setup();
++
++  createOrbProfile(db, 'profile-a');
++  createOrbProfile(db, 'profile-b');
++
++  const pack = store.install(manifest());
++  const id = pack.manifest.id;
++
++  for (const profile of ['profile-a', 'profile-b']) {
++    store.setProfileOrbGraphics(
++      profile, id, pack.manifest.defaults,
++    );
++  }
++
++  db.prepare(
++    'DELETE FROM profiles WHERE id = ?'
++  ).run('profile-a');
++
++  assert.equal(
++    store.getProfileOrbGraphics('profile-a', id),
++    null,
++  );
++
++  assert.notEqual(
++    store.getProfileOrbGraphics('profile-b', id),
++    null,
++  );
++
++  store.remove(id);
++
++  assert.equal(
++    store.getProfileOrbGraphics('profile-b', id),
++    null,
++  );
++
++  db.close();
++});
+diff --git a/web/api.ts b/web/api.ts
+index 9aab7f9..7af0d32 100644
+--- a/web/api.ts
++++ b/web/api.ts
+@@ -515,6 +515,45 @@ export const api = {
+     }),
+   installImageGeneration: () =>
+     post<ImageGenerationStatus>('/api/admin/image-generation/install', {}),
++  profileOrbGraphics: (id: string, packId: string) =>
++    request<{
++      pack: InstalledOrbPack;
++      custom: boolean;
++      settings: OrbThemeSettings;
++    }>(
++      '/api/admin/profiles/' + encodeURIComponent(id) +
++      '/orb/' + encodeURIComponent(packId) + '/graphics',
++    ),
++
++  saveProfileOrbGraphics: (
++    id: string,
++    packId: string,
++    settings: OrbThemeSettings | null,
++  ) =>
++    request<{ ok: boolean }>(
++      '/api/admin/profiles/' + encodeURIComponent(id) +
++      '/orb/' + encodeURIComponent(packId) + '/graphics',
++      {
++        method: 'PUT',
++        body: JSON.stringify(settings),
++      },
++    ),
++
++  profileOrb: (id: string) =>
++    request<{
++      packId: string | null;
++      packs: InstalledOrbPack[];
++    }>('/api/admin/profiles/' + encodeURIComponent(id) + '/orb'),
++
++  saveProfileOrb: (id: string, packId: string | null) =>
++    request<{ packId: string | null }>(
++      '/api/admin/profiles/' + encodeURIComponent(id) + '/orb',
++      {
++        method: 'PUT',
++        body: JSON.stringify({ packId }),
++      },
++    ),
++
+   addProfile: (name: string, memoryEnabled = true) =>
+     post<Profile>('/api/admin/profiles', { name, memoryEnabled }),
+   renameProfile: (id: string, name: string) =>
+diff --git a/web/components/Mirror.tsx b/web/components/Mirror.tsx
+index c9ce8be..7decb31 100644
+--- a/web/components/Mirror.tsx
++++ b/web/components/Mirror.tsx
+@@ -420,8 +420,16 @@ export function Mirror({ connection }: { connection: MirrorConnection }) {
+       {fresh && <AlarmRinging alarms={state?.alarms} muted={phase !== 'idle'} />}
+       <div className="mirror-orb-anchor" data-testid="mirror-orb" />
+       <Orb
+-        orbTheme={state?.orbTheme}
+-        orbPack={state?.activeOrbPack}
++        orbTheme={
++          fresh && !satelliteName
++            ? state?.sessionOrbTheme ?? state?.orbTheme
++            : state?.orbTheme
++        }
++        orbPack={
++          fresh && !satelliteName
++            ? state?.sessionOrbPack ?? state?.activeOrbPack
++            : state?.activeOrbPack
++        }
+         fullscreen
+         readAudio={readAudio}
+         phase={phase}
+diff --git a/web/components/Orb.tsx b/web/components/Orb.tsx
+index 3084270..1c74f53 100644
+--- a/web/components/Orb.tsx
++++ b/web/components/Orb.tsx
+@@ -91,12 +91,92 @@ export const Orb = memo(function Orb({
+   recognitionKey = null,
+   webSearchActive = false,
+   fullscreen = false,
+-  orbTheme: serverOrbTheme = DEFAULT_ORB_THEME,
+-  orbPack = null,
++  orbTheme: requestedOrbTheme = DEFAULT_ORB_THEME,
++  orbPack: requestedOrbPack = null,
+   readAudio,
+   onGraphicsStats,
+   onThumbnail,
+ }: OrbProps) {
++  const appearanceKey = [
++    requestedOrbPack?.manifest.id ?? 'original',
++    requestedOrbPack?.installedAt ?? '',
++    requestedOrbTheme.theme,
++    requestedOrbTheme.renderMode,
++  ].join(':');
++
++  const requestedAppearance = useRef({
++    key: appearanceKey,
++    theme: requestedOrbTheme,
++    pack: requestedOrbPack,
++  });
++
++  requestedAppearance.current = {
++    key: appearanceKey,
++    theme: requestedOrbTheme,
++    pack: requestedOrbPack,
++  };
++
++  const [shownAppearance, setShownAppearance] = useState(
++    requestedAppearance.current,
++  );
++
++  const appearanceTransition = useRef<{
++    stage: 'stable' | 'out' | 'loading' | 'in';
++    started: number;
++    scale: number;
++  }>({
++    stage: 'stable',
++    started: 0,
++    scale: 1,
++  });
++
++  const sameAppearance = shownAppearance.key === appearanceKey;
++
++  const serverOrbTheme = sameAppearance
++    ? requestedOrbTheme
++    : shownAppearance.theme;
++
++  const orbPack = sameAppearance
++    ? requestedOrbPack
++    : shownAppearance.pack;
++
++  useEffect(() => {
++    if (sameAppearance) return;
++
++    const reduced = matchMedia(
++      '(prefers-reduced-motion: reduce)',
++    ).matches;
++
++    if (!fullscreen || reduced) {
++      appearanceTransition.current = {
++        stage: 'stable',
++        started: performance.now(),
++        scale: 1,
++      };
++
++      setShownAppearance(requestedAppearance.current);
++      return;
++    }
++
++    appearanceTransition.current = {
++      stage: 'out',
++      started: performance.now(),
++      scale: appearanceTransition.current.scale,
++    };
++
++    const timer = setTimeout(() => {
++      appearanceTransition.current = {
++        stage: 'loading',
++        started: performance.now(),
++        scale: 0.04,
++      };
++
++      setShownAppearance(requestedAppearance.current);
++    }, 400);
++
++    return () => clearTimeout(timer);
++  }, [appearanceKey, sameAppearance, fullscreen]);
++
+   const localProfile=useLocalOrbQuality(fullscreen);
+   const orbTheme=fullscreen ? applyLocalOrbQuality(serverOrbTheme,localProfile) : serverOrbTheme;
+   const canvasRef = useRef<HTMLCanvasElement>(null);
+@@ -270,6 +350,38 @@ export const Orb = memo(function Orb({
+         ? timestamp - Math.max(0, (timestamp - last) % interval)
+         : timestamp;
+       const viewport = layout();
++      const transition = appearanceTransition.current;
++      const elapsed = Math.max(0, timestamp - transition.started);
++
++      let orbFactor = 1;
++
++      if (motion.matches) {
++        transition.stage = 'stable';
++        transition.scale = 1;
++      } else if (transition.stage === 'out') {
++        const progress = Math.min(1, elapsed / 400);
++        const eased = progress * progress * (3 - 2 * progress);
++
++        orbFactor = Math.max(
++          0.04,
++          transition.scale * (1 - eased),
++        );
++      } else if (transition.stage === 'loading') {
++        orbFactor = 0.04;
++      } else if (transition.stage === 'in') {
++        const progress = Math.min(1, elapsed / 800);
++        const eased = progress * progress * (3 - 2 * progress);
++
++        orbFactor = 0.04 + 0.96 * eased;
++
++        if (progress >= 1) {
++          transition.stage = 'stable';
++        }
++      }
++
++      transition.scale = orbFactor;
++
++      viewport.orb.size *= orbFactor;
+       const targetRatio =
+         Math.min(devicePixelRatio, 2) *
+         profile.resolution / 100;
+@@ -297,6 +409,14 @@ export const Orb = memo(function Orb({
+         viewport,
+       );
+ 
++      if (
++        transition.stage === 'loading' &&
++        (scene.isVisualReady() || elapsed >= 10000)
++      ) {
++        transition.stage = 'in';
++        transition.started = timestamp;
++      }
++
+       if (onThumbnail && !thumbnailSent && 'isModelReady' in scene) {
+         if (scene.isModelReady()) {
+           thumbnailReadyAt ??= timestamp;
+diff --git a/web/components/admin/OrbThemeSettings.tsx b/web/components/admin/OrbThemeSettings.tsx
+index cabf617..74d7d05 100644
+--- a/web/components/admin/OrbThemeSettings.tsx
++++ b/web/components/admin/OrbThemeSettings.tsx
+@@ -1,3 +1,4 @@
++import type { InstalledOrbPack } from '../../../shared/orb-packs';
+ import { LocalOrbQualitySettings } from '../orb-local-quality';
+ import { OrbPacks } from './OrbPacks';
+ import { useEffect, useState } from 'react';
+@@ -33,11 +34,18 @@ import {
+ export function OrbThemeSettings({
+   state,
+   run,
++  personal,
+ }: {
+-  state: MirrorState;
++  state?: MirrorState;
+   run: RunAction;
++  personal?: {
++    pack: InstalledOrbPack;
++    settings: Settings;
++    save: (settings: Settings) => Promise<void>;
++    reset: () => Promise<void>;
++  };
+ }) {
+-  const saved = state.orbTheme ?? DEFAULT_ORB_THEME;
++  const saved = personal?.settings ?? state?.orbTheme ?? DEFAULT_ORB_THEME;
+ 
+   const [settings, setSettings] = useState<Settings>(
+     { ...saved },
+@@ -78,7 +86,7 @@ export function OrbThemeSettings({
+     }));
+   }
+ 
+-  const activePack = state.activeOrbPack;
++  const activePack = personal?.pack ?? state?.activeOrbPack;
+   const nebulaId = activePack?.manifest.engine === 'model3d'
+     ? activePack.manifest.id : null;
+   const nebulaSettings = nebulaId ? resolveNebulaEffects(settings, nebulaId) : null;
+@@ -113,6 +121,11 @@ export function OrbThemeSettings({
+     JSON.stringify(settings) !== savedKey;
+ 
+   const save = () => {
++    if (personal) {
++      void personal.save(settings);
++      return;
++    }
++
+     void run(
+       'Personnalisation de l’orbe enregistrée.',
+       () => api.orbTheme(settings),
+@@ -154,7 +167,11 @@ export function OrbThemeSettings({
+     <>
+     <Card>
+       <CardHeader>
+-        <CardTitle>Personnalisation de l’orbe</CardTitle>
++        <CardTitle>
++            {personal
++              ? 'Personnalisation de mon orbe'
++              : 'Personnalisation de l’orbe'}
++          </CardTitle>
+         <CardDescription>
+           Choisissez l’apparence de Cornelius
+           et prévisualisez les animations.
+@@ -181,7 +198,7 @@ export function OrbThemeSettings({
+             presence="aware"
+             orbTheme={settings}
+             onGraphicsStats={setGraphicsStats}
+-            orbPack={state.activeOrbPack}
++            orbPack={activePack}
+           />
+         </div>
+ 
+@@ -260,10 +277,10 @@ export function OrbThemeSettings({
+             Orbe installée
+           </p>
+           <p className="text-sm">
+-            {state.activeOrbPack?.manifest.name ?? 'Cornelius original'}
++            {activePack?.manifest.name ?? 'Cornelius original'}
+           </p>
+           <p className="text-xs text-muted-foreground">
+-            {state.activeOrbPack ? 'Pack personnalisé — restauration de l’original disponible' : 'Orbe intégrée — restauration permanente'}
++            {activePack ? 'Pack personnalisé — restauration de l’original disponible' : 'Orbe intégrée — restauration permanente'}
+           </p>
+         </div>
+ 
+@@ -280,10 +297,10 @@ export function OrbThemeSettings({
+               event.target.value as '2d' | '3d',
+             )}
+           >
+-            <option value="2d">
++            <option value="2d" disabled={!!personal && !activePack?.manifest.modes.includes("2d")}>
+               2D — Économique
+             </option>
+-            <option value="3d">
++            <option value="3d" disabled={!!personal && !activePack?.manifest.modes.includes("3d")}>
+               3D — Relief léger
+             </option>
+           </select>
+@@ -375,6 +392,7 @@ export function OrbThemeSettings({
+           </div>
+         </details>
+ 
++        {!personal && <>
+         <LocalOrbQualitySettings />
+         <label className="block space-y-2">
+           <span>Qualité graphique</span>
+@@ -483,6 +501,8 @@ export function OrbThemeSettings({
+           </div>
+         </details>
+ 
++        </>}
++
+         {nebulaId && nebulaSettings && (
+           <details data-orb-settings-section="effects" className="rounded-lg border p-3">
+             <summary className="cursor-pointer select-none font-medium text-sm">
+@@ -601,11 +621,17 @@ export function OrbThemeSettings({
+ 
+           <Button
+             variant="outline"
+-            onClick={() => setSettings({
++            onClick={() => {
++              if (personal) {
++                void personal.reset();
++                return;
++              }
++              setSettings({
+               ...DEFAULT_ORB_THEME,
+               ...(settings.nebulaByPack ? { nebulaByPack: settings.nebulaByPack } : {}),
+               ...(settings.nebulaStatesByPack ? { nebulaStatesByPack: settings.nebulaStatesByPack } : {}),
+-            })}
++            });
++            }}
+           >
+             Réinitialiser
+           </Button>
+@@ -613,7 +639,7 @@ export function OrbThemeSettings({
+ 
+       </CardContent>
+     </Card>
+-    <OrbPacks settings={saved} />
++    {!personal && <OrbPacks settings={saved} />}
+     </>
+   );
+ }
+diff --git a/web/components/admin/Profiles.tsx b/web/components/admin/Profiles.tsx
+index 3955cb7..61054fd 100644
+--- a/web/components/admin/Profiles.tsx
++++ b/web/components/admin/Profiles.tsx
+@@ -1,6 +1,9 @@
++import { OrbThemeSettings } from './OrbThemeSettings';
++import type { OrbThemeSettings as GraphicsSettings } from '../../../shared/orb-themes';
+ import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+ import { CircleAlert, Plus, ScanFace, UserRound } from 'lucide-react';
+ import type { Profile } from '../../../shared/types';
++import type { InstalledOrbPack } from '../../../shared/orb-packs';
+ import { duplicateNameMessage, sameNameProfile } from '../../../shared/profile-names';
+ import { api } from '../../api';
+ import type { RunAction } from './types';
+@@ -200,6 +203,8 @@ function ProfileRow({
+         </span>
+         <strong className="text-sm font-medium">{profile.name}</strong>
+       </div>
++
++      <ProfileOrbSettings profile={profile} run={run} />
+       {fresh && (
+         <div className="space-y-3 rounded-lg border border-primary/30 p-3">
+           <p className="text-sm leading-relaxed">
+@@ -420,3 +425,209 @@ function DeleteProfile({
+     </Alert>
+   );
+ }
++
++
++function ProfileOrbSettings({
++  profile,
++  run,
++}: {
++  profile: Profile;
++  run: RunAction;
++}) {
++  const [packs, setPacks] = useState<InstalledOrbPack[]>([]);
++  const [selected, setSelected] = useState('');
++  const [saved, setSaved] = useState('');
++  const [ready, setReady] = useState(false);
++  const [customizing, setCustomizing] = useState(false);
++  const [error, setError] = useState(false);
++
++  useEffect(() => {
++    let current = true;
++    setReady(false);
++    setError(false);
++
++    api.profileOrb(profile.id)
++      .then(result => {
++        if (!current) return;
++        setPacks(result.packs);
++        setSelected(result.packId ?? '');
++        setSaved(result.packId ?? '');
++        setReady(true);
++      })
++      .catch(() => {
++        if (current) setError(true);
++      });
++
++    return () => { current = false; };
++  }, [profile.id]);
++
++  useUnsavedChanges(ready && selected !== saved);
++
++  async function save() {
++    const ok = await run(
++      'Orbe personnelle enregistree.',
++      () => api.saveProfileOrb(profile.id, selected || null),
++    );
++
++    if (ok) setSaved(selected);
++  }
++
++  return (
++    <div className="space-y-2 rounded-lg border p-3">
++      <label
++        className="text-sm font-medium"
++        htmlFor={'orb-' + profile.id}
++      >
++        Orbe personnelle
++      </label>
++
++      <select
++        id={'orb-' + profile.id}
++        className="w-full rounded-md border bg-background p-2 text-sm"
++        value={selected}
++        disabled={!ready}
++        onChange={event => {
++          setCustomizing(false);
++          setSelected(event.target.value);
++        }}
++      >
++        <option value="">Orbe generale du foyer</option>
++
++        {selected &&
++          !packs.some(pack => pack.manifest.id === selected) && (
++            <option value={selected} disabled>
++              Orbe indisponible
++            </option>
++          )}
++
++        {packs.map(pack => (
++          <option
++            key={pack.manifest.id}
++            value={pack.manifest.id}
++          >
++            {pack.manifest.name}
++          </option>
++        ))}
++      </select>
++
++      <p className="text-xs text-muted-foreground">
++        Cette orbe est affichee pendant les conversations
++        associees a ce profil.
++      </p>
++
++      {error && (
++        <p className="text-xs text-destructive">
++          Impossible de charger les orbes.
++        </p>
++      )}
++
++      <Button
++        size="sm"
++        variant="outline"
++        disabled={!ready || selected === saved}
++        onClick={() => { void save(); }}
++      >
++        Enregistrer l'orbe
++      </Button>
++
++      {ready && saved && selected === saved &&
++        packs.some(pack => pack.manifest.id === saved) && (
++          <Button
++            size="sm"
++            variant="outline"
++            onClick={() => setCustomizing(value => !value)}
++          >
++            {customizing
++              ? 'Fermer la personnalisation'
++              : 'Personnaliser mon orbe'}
++          </Button>
++        )}
++
++      {customizing && saved && saved === selected && (
++        <PersonalOrbEditor
++          key={profile.id + ':' + saved}
++          profileId={profile.id}
++          packId={saved}
++          run={run}
++        />
++      )}
++    </div>
++  );
++}
++
++
++function PersonalOrbEditor({
++  profileId,
++  packId,
++  run,
++}: {
++  profileId: string;
++  packId: string;
++  run: RunAction;
++}) {
++  type View = Awaited<ReturnType<typeof api.profileOrbGraphics>>;
++
++  const [view, setView] = useState<View | null>(null);
++  const [error, setError] = useState(false);
++
++  useEffect(() => {
++    let current = true;
++
++    api.profileOrbGraphics(profileId, packId)
++      .then(result => {
++        if (current) setView(result);
++      })
++      .catch(() => {
++        if (current) setError(true);
++      });
++
++    return () => { current = false; };
++  }, [profileId, packId]);
++
++  async function save(settings: GraphicsSettings | null) {
++    await run(
++      settings
++        ? 'Reglages personnels enregistres.'
++        : 'Reglages personnels reinitialises.',
++      async () => {
++        await api.saveProfileOrbGraphics(
++          profileId,
++          packId,
++          settings,
++        );
++
++        setView(
++          await api.profileOrbGraphics(profileId, packId),
++        );
++      },
++    );
++  }
++
++  if (error) {
++    return (
++      <p className="text-sm text-destructive">
++        Impossible de charger les reglages personnels.
++      </p>
++    );
++  }
++
++  if (!view) {
++    return (
++      <p className="text-sm text-muted-foreground">
++        Chargement des reglages personnels...
++      </p>
++    );
++  }
++
++  return (
++    <OrbThemeSettings
++      run={run}
++      personal={{
++        pack: view.pack,
++        settings: view.settings,
++        save: settings => save(settings),
++        reset: () => save(null),
++      }}
++    />
++  );
++}
+diff --git a/web/components/orb-renderer-2d.ts b/web/components/orb-renderer-2d.ts
+index d7c3146..ae40e71 100644
+--- a/web/components/orb-renderer-2d.ts
++++ b/web/components/orb-renderer-2d.ts
+@@ -264,6 +264,10 @@ export function createOrbRenderer2D(canvas: HTMLCanvasElement) {
+       }
+     },
+ 
++    isVisualReady() {
++      return !loadedId || textureReady;
++    },
++
+     dispose() {
+       if(texture){texture.onload=null;texture.onerror=null;texture.src='';texture=null;}
+       jarvis.dispose();
+diff --git a/web/components/orb-renderer.ts b/web/components/orb-renderer.ts
+index 8d1838e..ed6598e 100644
+--- a/web/components/orb-renderer.ts
++++ b/web/components/orb-renderer.ts
+@@ -263,6 +263,12 @@ export function createOrbRenderer(canvas: HTMLCanvasElement) {
+   const presenceMotion = createPresenceMotion();
+ 
+   return {
++    isVisualReady() {
++      return !glbRenderer ||
++        glbRenderer.ready ||
++        glbRenderer.failed;
++    },
++
+     isModelReady() {
+       return glbRenderer?.ready === true && glbRenderer.group.visible;
+     },

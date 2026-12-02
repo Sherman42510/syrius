@@ -1,0 +1,270 @@
+diff --git a/docs/fonctionnalites/notes-listes.md b/docs/fonctionnalites/notes-listes.md
+index f2d86273ac8a82a04a7bf12bb86c526f90ff2d2c..a770fb0eccaea9c0eba792df215d70b74cc0141a 100644
+--- a/docs/fonctionnalites/notes-listes.md
++++ b/docs/fonctionnalites/notes-listes.md
+@@ -4,7 +4,7 @@ Fonction native désactivée par défaut, développée sur Cornelius 0.4.1 (7b31
+ 
+ ## Réglages
+ 
+-Dans Administration → Modules → Notes & Listes, activer les commandes vocales. Pour le push, conserver une connexion Home Assistant active et autorisée. Dans Home Assistant → Outils de développement → Actions, chercher `notify.mobile_app_` et relever les identifiants réels de chaque téléphone doté de Home Assistant Companion. Ajouter un alias différent pour chaque service dans Cornelius. Associer un profil pour « mon téléphone ». Les alias `moi` et `tous` sont réservés. Aucun jeton supplémentaire. Le service est limité à la famille `notify.mobile_app_*`, sans URL ni service libre dictés à la voix.
++Dans Administration → Modules → Notes & Listes, activer les commandes vocales. Pour le push, conserver une connexion Home Assistant active et autorisée. Actualiser les notifications pour détecter les entités notify.* et vérifier que notify.send_message est disponible. Sélectionner une entité, renseigner un alias unique et associer un profil pour « mon téléphone ». Tester la notification. Les alias `moi` et `tous` sont réservés. Aucun jeton supplémentaire. Les anciens services ne sont pas appelés : si un ancien destinataire est non détecté, sélectionner son entité moderne. Seules les cibles configurées par un administrateur peuvent recevoir les notes dictées.
+ 
+ Pour le courriel, régler et activer le module E-mail existant, avec les destinataires autorisés. Un destinataire à la fois par e-mail. Pour envoyer sur tous les téléphones en une demande, utiliser le push. L'envoi requiert une personne reconnue. Une liste familiale peut être consultée et modifiée par les personnes non reconnues ; ne pas y conserver de données privées. Les notes personnelles et listes personnelles requièrent un profil actif. L'administration, protégée par les droits administrateur existants, voit toutes les données. Ne pas exposer l'administration à un utilisateur non autorisé.
+ 
+diff --git a/server/app.ts b/server/app.ts
+index e3850e12ac4db4db639c0b1df55f038200ab51cd..479e7a0cb726f045a37690705f69087587db9773 100644
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -30,6 +30,7 @@ import { isOrbThemeSettings } from '../shared/orb-themes.js';
+ import { NotesListsRepository } from './notes-lists-store.js';
+ import { NotesListsTools } from './notes-lists-tools.js';
+ import { registerNotesLists } from './notes-lists-api.js';
++import { createNotesNotifier } from './notes-notify.js';
+ import { validCustomProviderSettings, type MemoryFallback } from '../shared/custom-provider.js';
+ import {
+   CustomProviderRepository,
+@@ -420,17 +421,9 @@ export async function createApp(
+   const alarms = new Alarms(new AlarmsRepository(db, now), timeZone, logs, now);
+   const alarmTools = new AlarmTools(alarms, now);
+   const notesStore = new NotesListsRepository(db);
+-  const notesTools = new NotesListsTools(notesStore, async (recipient, title, message) => {
+-    const ha = new HomeAssistantRepository(db).get();
+-    if (!ha.enabled || !ha.url || !ha.token) return 'failed';
+-    const response = await http.fetch({
+-      url: ha.url + '/api/services/notify/' + recipient.service.slice('notify.'.length),
+-      method: 'POST', headers: { Authorization: 'Bearer ' + ha.token, 'Content-Type': 'application/json' },
+-      // Un préfixe fixe empêche un texte dicté de devenir une commande spéciale Companion.
+-      body: JSON.stringify({ title, message: 'Cornelius — ' + title + '\n' + message }), timeoutMs: 4000, maxBytes: 64 * 1024,
+-    });
+-    return response.status >= 200 && response.status < 300 ? 'succeeded' : response.status >= 500 ? 'unknown' : 'failed';
+-  }, (input, recipient, title, message) => mailer.run({ ...input, shownImageId: null }, {
++  const notesNotifier = createNotesNotifier(http, () => new HomeAssistantRepository(db).get());
++  const notesTools = new NotesListsTools(notesStore, (recipient, title, message) =>
++    notesNotifier.send(recipient.service, title, message), (input, recipient, title, message) => mailer.run({ ...input, shownImageId: null }, {
+     recipient, image: false, position: null, search: null, subject: title, message,
+   }), now);
+   // Lecteur audio du miroir : la page doit être là pour jouer (contrôleur créé plus bas).
+@@ -1110,7 +1103,7 @@ export async function createApp(
+       controller.restart('Réglage des alarmes modifié.');
+     },
+   });
+-  registerNotesLists(app, notesStore, profiles, requireAdmin, () => controller.restart('Réglage Notes et listes modifié.'));
++  registerNotesLists(app, notesStore, profiles, requireAdmin, () => controller.restart('Réglage Notes et listes modifié.'), notesNotifier);
+   // Recherche quotidienne des mises à jour (Cornelius et dépôts), sans rien appliquer.
+   let updateTimer: NodeJS.Timeout | null = null;
+   if (config.autoUpdateCheck) {
+diff --git a/server/notes-lists-api.ts b/server/notes-lists-api.ts
+index 9cb48f8f017bcd050f5158698e09c9f9b58be803..852794b31fa9d5e891c6c7356ecf7c865b5ed1c8 100644
+--- a/server/notes-lists-api.ts
++++ b/server/notes-lists-api.ts
+@@ -2,16 +2,38 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+ import type { NotesSettings } from '../shared/notes-lists.js';
+ import { notesKey, type NotesListsRepository } from './notes-lists-store.js';
+ import type { ProfileRepository } from './storage.js';
++import { validNotifyEntity, type NotesNotifier } from './notes-notify.js';
+ 
+-export function registerNotesLists(app:FastifyInstance,store:NotesListsRepository,profiles:ProfileRepository,requireAdmin:(request:FastifyRequest,reply:FastifyReply)=>Promise<void>,changed:()=>void) {
++export function registerNotesLists(app:FastifyInstance,store:NotesListsRepository,profiles:ProfileRepository,requireAdmin:(request:FastifyRequest,reply:FastifyReply)=>Promise<void>,changed:()=>void,notifier:NotesNotifier) {
+   const admin={preHandler:requireAdmin};
+   app.get('/api/admin/notes-lists',admin,async()=>store.view());
++  app.get('/api/admin/notes-lists/notifications',admin,async(_request,reply)=>{
++    try { return await notifier.discover(); }
++    catch { return reply.code(502).send({error:'Impossible de récupérer les notifications Home Assistant. Vérifiez la connexion et les droits.'}); }
++  });
++  app.post<{Body:{entityId:string}}>('/api/admin/notes-lists/notifications/test',admin,async(request,reply)=>{
++    const entityId=request.body?.entityId;
++    if(!validNotifyEntity(entityId)) return reply.code(400).send({error:'Entité de notification invalide.'});
++    let discovery;
++    try { discovery=await notifier.discover(); }
++    catch { return reply.code(502).send({error:'Impossible de vérifier les notifications Home Assistant.'}); }
++    if(!discovery.available) return reply.code(409).send({error:'Action notify.send_message indisponible.'});
++    if(!discovery.entities.some(e=>e.id===entityId&&e.available)) return reply.code(400).send({error:'Entité absente ou indisponible dans Home Assistant.'});
++    const status=await notifier.send(entityId,'Test de notification','Test depuis Notes & Listes.');
++    if(status==='unknown') return reply.code(504).send({error:'Envoi incertain. Vérifiez le téléphone avant de recommencer.'});
++    if(status==='failed') return reply.code(502).send({error:'Notification refusée par Home Assistant.'});
++    return {status};
++  });
+   app.put<{Body:NotesSettings}>('/api/admin/notes-lists/settings',admin,async(request,reply)=>{
+     const s=request.body;
+     if(!s||typeof s.enabled!=='boolean'||!Array.isArray(s.recipients)||s.recipients.length>10) return reply.code(400).send({error:'Réglages invalides.'});
+     const names=new Set<string>(),services=new Set<string>();
+     for(const r of s.recipients) {
+-      if(!r||typeof r.name!=='string'||!r.name.trim()||r.name.length>80||/[\u0000-\u001f\u007f]/u.test(r.name)||['moi','tous'].includes(notesKey(r.name))||names.has(notesKey(r.name))||typeof r.service!=='string'||!/^notify\.mobile_app_[a-z0-9_]{1,120}$/u.test(r.service)||services.has(r.service)||(r.profileId!==null&&(typeof r.profileId!=='string'||!profiles.get(r.profileId)))) return reply.code(400).send({error:'Alias, service mobile_app ou profil invalide ou en double.'});
++      if(!r||typeof r.name!=='string'||!r.name.trim()||r.name.length>80||/[\u0000-\u001f\u007f]/u.test(r.name)) return reply.code(400).send({error:'Alias vide ou invalide.'});
++      if(['moi','tous'].includes(notesKey(r.name))||names.has(notesKey(r.name))) return reply.code(400).send({error:'Alias réservé ou en double : '+r.name});
++      if(!validNotifyEntity(r.service)) return reply.code(400).send({error:'Entité notify.* invalide pour '+r.name});
++      if(services.has(r.service)) return reply.code(400).send({error:'Entité de notification en double : '+r.service});
++      if(r.profileId!==null&&(typeof r.profileId!=='string'||!profiles.get(r.profileId))) return reply.code(400).send({error:'Profil invalide pour '+r.name});
+       names.add(notesKey(r.name));services.add(r.service);
+     }
+     store.saveSettings({enabled:s.enabled,recipients:s.recipients.map(r=>({name:r.name.trim(),service:r.service,profileId:r.profileId}))}); changed();return store.view();
+diff --git a/server/notes-notify.ts b/server/notes-notify.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..993334c1fa983252f7eaf9fe02fc798a7d1d9cb3
+--- /dev/null
++++ b/server/notes-notify.ts
+@@ -0,0 +1,53 @@
++import type { AddonHttpClient } from '../shared/addons.js';
++import type { NotesNotifyDiscovery } from '../shared/notes-lists.js';
++
++type Config = { enabled: boolean; url?: string | null; token?: string | null };
++export type NotifyStatus = 'succeeded' | 'failed' | 'unknown';
++export const validNotifyEntity = (value: unknown): value is string =>
++  typeof value === 'string' && value.length <= 255 && /^notify\.[a-z0-9_]+$/u.test(value);
++const record = (value: unknown): Record<string, unknown> | null =>
++  value !== null && typeof value === 'object' && !Array.isArray(value)
++    ? value as Record<string, unknown> : null;
++
++export function createNotesNotifier(http: AddonHttpClient, getConfig: () => Config) {
++  function connection() {
++    const ha = getConfig();
++    if (!ha.enabled || !ha.url || !ha.token) throw new Error('Home Assistant non configuré ou désactivé.');
++    return { url: ha.url.replace(/\/+$/u, ''), headers: { Authorization: 'Bearer ' + ha.token, 'Content-Type': 'application/json' } };
++  }
++  async function discover(): Promise<NotesNotifyDiscovery> {
++    const ha = connection();
++    async function read(path: string) {
++      const response = await http.fetch({url: ha.url + path, headers: ha.headers, timeoutMs: 8000, maxBytes: 16 * 1024 * 1024});
++      if (response.status !== 200 || response.truncated) throw new Error('Lecture Home Assistant impossible.');
++      return response.json();
++    }
++    const [config, services, states] = await Promise.all([read('/api/config'), read('/api/services'), read('/api/states')]);
++    if (!Array.isArray(services) || !Array.isArray(states)) throw new Error('Réponse Home Assistant invalide.');
++    const notify = services.map(record).find(s => s?.domain === 'notify');
++    const available = !!record(notify?.services)?.send_message;
++    const version = record(config)?.version;
++    const entities: NotesNotifyDiscovery['entities'] = [];
++    for (const raw of states) {
++      const state = record(raw);
++      if (!state || !validNotifyEntity(state.entity_id)) continue;
++      const name = record(state.attributes)?.friendly_name;
++      entities.push({id: state.entity_id, name: typeof name === 'string' ? name : state.entity_id, available: state.state !== 'unavailable'});
++    }
++    entities.sort((a,b) => a.name.localeCompare(b.name, 'fr'));
++    return {version: typeof version === 'string' ? version : null, available, entities};
++  }
++  async function send(entityId: string, title: string, message: string): Promise<NotifyStatus> {
++    if (!validNotifyEntity(entityId)) return 'failed';
++    let ha: ReturnType<typeof connection>;
++    try { ha = connection(); } catch { return 'failed'; }
++    try {
++      const response = await http.fetch({url: ha.url + '/api/services/notify/send_message', method: 'POST', headers: ha.headers,
++        // Le préfixe empêche les commandes spéciales de l'application Companion.
++        body: JSON.stringify({entity_id: entityId, title, message: 'Cornelius — ' + title + '\n' + message}), timeoutMs: 4000, maxBytes: 64 * 1024});
++      return response.status >= 200 && response.status < 300 ? 'succeeded' : response.status >= 500 ? 'unknown' : 'failed';
++    } catch { return 'unknown'; }
++  }
++  return {discover, send};
++}
++export type NotesNotifier = ReturnType<typeof createNotesNotifier>;
+diff --git a/shared/notes-lists.ts b/shared/notes-lists.ts
+index 7fe45b037d163b8edb9b4ade1f37b59fb9f1a929..db77d6bfdb84e1186294cf2dbff8b72da475e817 100644
+--- a/shared/notes-lists.ts
++++ b/shared/notes-lists.ts
+@@ -30,3 +30,9 @@ export interface NotesView {
+   lists: NotesList[];
+   notes: NotesNote[];
+ }
++
++export interface NotesNotifyDiscovery {
++  version: string | null;
++  available: boolean;
++  entities: { id: string; name: string; available: boolean }[];
++}
+diff --git a/tests/notes-notify.test.ts b/tests/notes-notify.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..640cff017fd0dd9a4214699c634fbb9ef2a1d86a
+--- /dev/null
++++ b/tests/notes-notify.test.ts
+@@ -0,0 +1,37 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import type { AddonHttpClient, AddonHttpRequest } from '../shared/addons.js';
++import { createNotesNotifier, validNotifyEntity } from '../server/notes-notify.js';
++
++function fixture(status=200, modern=true) {
++  const requests: AddonHttpRequest[]=[];
++  const http: AddonHttpClient={async fetch(request) {
++    requests.push(request);
++    const path=new URL(request.url).pathname;
++    const data=path==='/api/config'?{version:'2026.11.3'}:path==='/api/services'?[{domain:'notify',services:modern?{send_message:{}}:{}}]:path==='/api/states'?[{entity_id:'notify.example_phone',attributes:{friendly_name:'Téléphone'},state:'unknown'},{entity_id:'notify.offline',state:'unavailable'},{entity_id:'light.room',state:'on'}]:[];
++    return {status: request.method==='POST'?status:200, headers:{},text:()=>JSON.stringify(data),json:()=>data,bytes:()=>new TextEncoder().encode(JSON.stringify(data)),truncated:false,url:request.url};
++  }};
++  return {requests,notifier:createNotesNotifier(http,()=>({enabled:true,url:'http://ha.local:8123',token:'test-token'}))};
++}
++
++test('découverte des entités notify et de la capacité moderne',async()=>{
++  const f=fixture(); const result=await f.notifier.discover();
++  assert.equal(result.version,'2026.11.3'); assert.equal(result.available,true);
++  assert.equal(result.entities.length,2);
++  assert.equal(result.entities.find(e=>e.id==='notify.example_phone')?.available,true);
++  assert.equal(result.entities.find(e=>e.id==='notify.offline')?.available,false);
++  assert.equal((await fixture(200,false).notifier.discover()).available,false);
++});
++test('envoi moderne avec cible explicite et préfixe de sécurité',async()=>{
++  const f=fixture(); assert.equal(await f.notifier.send('notify.example_phone','Courses','Lait'),'succeeded');
++  assert.equal(f.requests.length,1); const r=f.requests[0]!;
++  assert.equal(new URL(r.url).pathname,'/api/services/notify/send_message');
++  assert.equal(r.method,'POST'); assert.deepEqual(JSON.parse(String(r.body)),{entity_id:'notify.example_phone',title:'Courses',message:'Cornelius — Courses\nLait'});
++  assert.equal(validNotifyEntity('notify.mobile_app_iphone'),true);
++  assert.equal(await f.notifier.send('light.room','Test','Test'),'failed'); assert.equal(f.requests.length,1);
++});
++test('aucun repli vers une ancienne action en cas de refus ou d’incertitude',async()=>{
++  for(const [code,expected] of [[404,'failed'],[500,'unknown']] as const){
++    const f=fixture(code); assert.equal(await f.notifier.send('notify.example_phone','Test','Test'),expected); assert.equal(f.requests.length,1);
++  }
++});
+diff --git a/web/components/admin/NotesLists.tsx b/web/components/admin/NotesLists.tsx
+index ac694286686fe07ce4c86dd431ca635e422305c4..dd51a085386a52b51311c1814cf8d070ee9af7d4 100644
+--- a/web/components/admin/NotesLists.tsx
++++ b/web/components/admin/NotesLists.tsx
+@@ -1,7 +1,7 @@
+-import { useCallback, useState, type ReactNode } from 'react';
++import { useCallback, useEffect, useState, type ReactNode } from 'react';
+ import { ShoppingCart } from 'lucide-react';
+ import type { Profile } from '../../../shared/types';
+-import type { NotesSettings, NotesView } from '../../../shared/notes-lists';
++import type { NotesSettings, NotesView, NotesNotifyDiscovery } from '../../../shared/notes-lists';
+ import { request } from '../../api';
+ import { ModulePanel, ResourceState } from './shared';
+ import { useAdminResource } from './useAdminResource';
+@@ -13,15 +13,37 @@ export function NotesLists({profiles,run,hidden,action}:{profiles:readonly Profi
+   const load=useCallback(()=>request<NotesView>('/api/admin/notes-lists'),[]);
+   const resource=useAdminResource(load);
+   const [draft,setDraft]=useState<NotesSettings|null>(null);
++  const [notifications,setNotifications]=useState<NotesNotifyDiscovery|null>(null);
++  const [notifyError,setNotifyError]=useState('');
++  const [loadingNotify,setLoadingNotify]=useState(false);
++  const [testing,setTesting]=useState<string|null>(null);
++  const refreshNotifications=useCallback(async()=>{
++    setLoadingNotify(true); setNotifyError(''); setNotifications(null);
++    try { setNotifications(await request<NotesNotifyDiscovery>('/api/admin/notes-lists/notifications')); }
++    catch { setNotifyError('Découverte des notifications impossible. Vérifiez la connexion Home Assistant.'); }
++    finally { setLoadingNotify(false); }
++  },[]);
++  useEffect(()=>{ if(!hidden) void refreshNotifications(); },[hidden,refreshNotifications]);
+   return <ModulePanel id="module-notes-lists" icon={ShoppingCart} title="Notes & Listes" subtitle="Notes vocales, listes de courses et envoi sur téléphone" hidden={hidden} action={action}>
+     <ResourceState resource={resource} loadingLabel="Lecture des notes et listes…">{view=>{
+       const settings=draft??view.settings;
+       return <div className="space-y-4">
+         <label className="flex items-center gap-2"><input type="checkbox" checked={settings.enabled} onChange={e=>setDraft({...settings,enabled:e.target.checked})}/> Activer les commandes vocales</label>
+-        <p>Notifications : configurez les services notify.mobile_app_* de Home Assistant. Associez un profil pour la commande « mon téléphone ». L’envoi par e-mail utilise le module E-mail.</p>
++        <p>Notifications : sélectionnez une entité de Home Assistant. Associez un profil pour « mon téléphone ». L’envoi utilise notify.send_message.</p>
++        <div className="space-y-2">
++          <Button variant="outline" disabled={loadingNotify} onClick={()=>void refreshNotifications()}>{loadingNotify?'Recherche…':'Actualiser les notifications Home Assistant'}</Button>
++          {notifyError&&<p role="alert">{notifyError}</p>}
++          {notifications&&<p>Home Assistant {notifications.version??'—'} · {notifications.available?'notify.send_message disponible':'notify.send_message indisponible'} · {notifications.entities.length} entité(s)</p>}
++          {notifications?.available&&notifications.entities.length===0&&<p>Aucune entité de notification détectée.</p>}
++        </div>
+         {settings.recipients.map((r,i)=><div key={i} className="grid gap-2 sm:grid-cols-2">
+           <Input aria-label="Alias du téléphone" placeholder="Alias du téléphone" value={r.name} onChange={e=>setDraft({...settings,recipients:settings.recipients.map((v,j)=>j===i?{...v,name:e.target.value}:v)})}/>
+-          <Input aria-label="Service Home Assistant" placeholder="notify.mobile_app_iphone" value={r.service} onChange={e=>setDraft({...settings,recipients:settings.recipients.map((v,j)=>j===i?{...v,service:e.target.value}:v)})}/>
++          <select aria-label="Entité de notification" value={r.service} disabled={!notifications?.available||loadingNotify} onChange={e=>setDraft({...settings,recipients:settings.recipients.map((v,j)=>j===i?{...v,service:e.target.value}:v)})}>
++            <option value="">Sélectionner une entité</option>
++            {r.service&&!notifications?.entities.some(e=>e.id===r.service)&&<option value={r.service}>{r.service} (non détectée)</option>}
++            {notifications?.entities.map(e=><option key={e.id} value={e.id} disabled={!e.available}>{e.name} — {e.id}{e.available?'':' (indisponible)'}</option>)}
++          </select>
++          <Button variant="outline" disabled={testing!==null||!notifications?.available||!notifications?.entities.some(e=>e.id===r.service&&e.available)} onClick={()=>{setTesting(r.service);void run('Notification acceptée par Home Assistant.',async()=>{await request('/api/admin/notes-lists/notifications/test',{method:'POST',body:JSON.stringify({entityId:r.service})});}).finally(()=>setTesting(null));}}>Tester la notification</Button>
+           <select aria-label="Profil associé" value={r.profileId??''} onChange={e=>setDraft({...settings,recipients:settings.recipients.map((v,j)=>j===i?{...v,profileId:e.target.value||null}:v)})}><option value="">Aucun profil</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+           <Button variant="outline" onClick={()=>setDraft({...settings,recipients:settings.recipients.filter((_,j)=>i!==j)})}>Retirer</Button>
+         </div>)}

@@ -1,0 +1,91 @@
+diff --git a/web/components/orb-themes/renderers/glb-renderer.ts b/web/components/orb-themes/renderers/glb-renderer.ts
+index 07ad1a7..7cbd809 100644
+--- a/web/components/orb-themes/renderers/glb-renderer.ts
++++ b/web/components/orb-themes/renderers/glb-renderer.ts
+@@ -1,4 +1,6 @@
+ import { createNebulaEffects } from './nebula-effects';
++import { Color, MeshStandardMaterial } from 'three';
++import { resolveNebulaStates, NEBULA_STATES } from '../../../../shared/orb-themes';
+ import {
+   AmbientLight,
+   AnimationMixer,
+@@ -112,6 +114,14 @@ export function createGlbOrbRenderer(
+   let softTime = 0;
+   let softVoice = 0;
+   let softBend = new Vector3();
++  const lotusPetals: {mesh: Mesh; phase: number; layer: number}[] = [];
++  const lotusMaterials = new Set<MeshStandardMaterial>();
++  let lotusPackId = '';
++  let lotusTime = 0;
++  let lotusVoice = 0;
++  const lotusPrimary = new Color();
++  const lotusSecondary = new Color();
++  const lotusScratch = new Color();
+   let accessorySpeech = 0;
+   let accessoryTime = 0;
+   let mixer: AnimationMixer | null = null;
+@@ -218,6 +228,21 @@ export function createGlbOrbRenderer(
+       const packId = new URL(url, window.location.href).pathname
+         .match(/\/api\/orb-packs\/([a-z0-9][a-z0-9-]{2,63})\/model\.glb$/)?.[1];
+       nebula = createNebulaEffects(model, packId ?? '');
++      if (model.getObjectByName('SyriusLotus')) {
++        lotusPackId = packId ?? '';
++        model.traverse(object => {
++          if (!(object instanceof Mesh)) return;
++          const match = /^SyriusLotusPetal_(\d+)_(\d+)$/.exec(object.name);
++          if (match && object.morphTargetInfluences?.length === 1) {
++            lotusPetals.push({mesh: object, layer: Number(match[1]), phase: Number(match[2]) * 0.72 + Number(match[1]) * 0.53});
++          }
++          if (match || object.name === 'SyriusLotusCrystal') {
++            for (const mat of Array.isArray(object.material) ? object.material : [object.material]) {
++              if (mat instanceof MeshStandardMaterial) lotusMaterials.add(mat);
++            }
++          }
++        });
++      }
+ 
+       if (gltf.animations.length > 0) {
+         mixer = new AnimationMixer(model);
+@@ -357,7 +382,41 @@ export function createGlbOrbRenderer(
+         }
+       }
+       nebula?.update(frame);
+-      if (mixer && !frame.reducedMotion) {
++      // Lotus: independent morph weights, no rotation of the entire bloom.
++      if (lotusPetals.length) {
++        const dt = Math.max(0, Math.min(0.1, frame.delta));
++        const clamp = (x: number) => Math.max(0, Math.min(1, x));
++        const listen = clamp(frame.listening), think = clamp(frame.thinking), speak = clamp(frame.speaking);
++        const sum = listen + think + speak, div = Math.max(1, sum);
++        const weights = [Math.max(0, 1-sum), listen/div, think/div, speak/div];
++        const profiles = resolveNebulaStates(frame.settings, lotusPackId);
++        let speed = 0, intensity = 0, movement = 0, pulse = 0;
++        lotusPrimary.setRGB(0,0,0); lotusSecondary.setRGB(0,0,0);
++        NEBULA_STATES.forEach((state, index) => {
++          const p = profiles[state], w = weights[index]!;
++          speed += w*p.speed/100; intensity += w*p.intensity/100;
++          movement += w*p.movement/100; pulse += w*p.pulse/100;
++          lotusPrimary.add(lotusScratch.set(p.customColors ? p.primary : frame.primaryColor).multiplyScalar(w));
++          lotusSecondary.add(lotusScratch.set(p.customColors ? p.secondary : frame.secondaryColor).multiplyScalar(w));
++        });
++        if (frame.reducedMotion) lotusVoice = 0;
++        else {
++          lotusTime += dt * frame.settings.speed/100 * speed * (0.8 + think*1.4);
++          lotusVoice += (clamp(frame.speech)*speak + 0.4*clamp(frame.microphone)*listen - lotusVoice) * (1-Math.exp(-dt*12));
++        }
++        for (const p of lotusPetals) {
++          const wave = Math.sin(lotusTime*2.2+p.phase);
++          const ripple = Math.sin(lotusTime*9-p.phase);
++          p.mesh.morphTargetInfluences![0] = frame.reducedMotion ? 0 : clamp((0.20 + 0.16*wave + 0.32*think + 0.30*lotusVoice*pulse*ripple - 0.17*listen)*movement);
++        }
++        for (const mat of lotusMaterials) {
++          const mix = mat.name === 'LotusBlue' ? 0.12 : mat.name === 'LotusViolet' ? 0.78 : mat.name === 'LotusRose' ? 0.93 : 0.25;
++          mat.color.copy(lotusPrimary).lerp(lotusSecondary,mix).lerp(lotusScratch.set('#ffffff'),0.16);
++          mat.emissive.copy(mat.color);
++          mat.emissiveIntensity = frame.settings.brightness/100 * intensity * (mat.name === 'LotusCrystal' ? 1.4 : 0.38) * (1+0.6*lotusVoice*pulse);
++        }
++      }
++      if (mixer && !frame.reducedMotion && !lotusPetals.length) {
+         mixer.update(
+           Math.min(frame.delta, 0.1) * speed,
+         );
