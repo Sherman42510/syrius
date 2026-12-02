@@ -1,7 +1,7 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ShoppingCart } from 'lucide-react';
 import type { Profile } from '../../../shared/types';
-import type { NotesSettings, NotesView } from '../../../shared/notes-lists';
+import type { NotesSettings, NotesView, NotesNotifyDiscovery } from '../../../shared/notes-lists';
 import { request } from '../../api';
 import { ModulePanel, ResourceState } from './shared';
 import { useAdminResource } from './useAdminResource';
@@ -13,15 +13,37 @@ export function NotesLists({profiles,run,hidden,action}:{profiles:readonly Profi
   const load=useCallback(()=>request<NotesView>('/api/admin/notes-lists'),[]);
   const resource=useAdminResource(load);
   const [draft,setDraft]=useState<NotesSettings|null>(null);
+  const [notifications,setNotifications]=useState<NotesNotifyDiscovery|null>(null);
+  const [notifyError,setNotifyError]=useState('');
+  const [loadingNotify,setLoadingNotify]=useState(false);
+  const [testing,setTesting]=useState<string|null>(null);
+  const refreshNotifications=useCallback(async()=>{
+    setLoadingNotify(true); setNotifyError(''); setNotifications(null);
+    try { setNotifications(await request<NotesNotifyDiscovery>('/api/admin/notes-lists/notifications')); }
+    catch { setNotifyError('Découverte des notifications impossible. Vérifiez la connexion Home Assistant.'); }
+    finally { setLoadingNotify(false); }
+  },[]);
+  useEffect(()=>{ if(!hidden) void refreshNotifications(); },[hidden,refreshNotifications]);
   return <ModulePanel id="module-notes-lists" icon={ShoppingCart} title="Notes & Listes" subtitle="Notes vocales, listes de courses et envoi sur téléphone" hidden={hidden} action={action}>
     <ResourceState resource={resource} loadingLabel="Lecture des notes et listes…">{view=>{
       const settings=draft??view.settings;
       return <div className="space-y-4">
         <label className="flex items-center gap-2"><input type="checkbox" checked={settings.enabled} onChange={e=>setDraft({...settings,enabled:e.target.checked})}/> Activer les commandes vocales</label>
-        <p>Notifications : configurez les services notify.mobile_app_* de Home Assistant. Associez un profil pour la commande « mon téléphone ». L’envoi par e-mail utilise le module E-mail.</p>
+        <p>Notifications : sélectionnez une entité de Home Assistant. Associez un profil pour « mon téléphone ». L’envoi utilise notify.send_message.</p>
+        <div className="space-y-2">
+          <Button variant="outline" disabled={loadingNotify} onClick={()=>void refreshNotifications()}>{loadingNotify?'Recherche…':'Actualiser les notifications Home Assistant'}</Button>
+          {notifyError&&<p role="alert">{notifyError}</p>}
+          {notifications&&<p>Home Assistant {notifications.version??'—'} · {notifications.available?'notify.send_message disponible':'notify.send_message indisponible'} · {notifications.entities.length} entité(s)</p>}
+          {notifications?.available&&notifications.entities.length===0&&<p>Aucune entité de notification détectée.</p>}
+        </div>
         {settings.recipients.map((r,i)=><div key={i} className="grid gap-2 sm:grid-cols-2">
           <Input aria-label="Alias du téléphone" placeholder="Alias du téléphone" value={r.name} onChange={e=>setDraft({...settings,recipients:settings.recipients.map((v,j)=>j===i?{...v,name:e.target.value}:v)})}/>
-          <Input aria-label="Service Home Assistant" placeholder="notify.mobile_app_iphone" value={r.service} onChange={e=>setDraft({...settings,recipients:settings.recipients.map((v,j)=>j===i?{...v,service:e.target.value}:v)})}/>
+          <select aria-label="Entité de notification" value={r.service} disabled={!notifications?.available||loadingNotify} onChange={e=>setDraft({...settings,recipients:settings.recipients.map((v,j)=>j===i?{...v,service:e.target.value}:v)})}>
+            <option value="">Sélectionner une entité</option>
+            {r.service&&!notifications?.entities.some(e=>e.id===r.service)&&<option value={r.service}>{r.service} (non détectée)</option>}
+            {notifications?.entities.map(e=><option key={e.id} value={e.id} disabled={!e.available}>{e.name} — {e.id}{e.available?'':' (indisponible)'}</option>)}
+          </select>
+          <Button variant="outline" disabled={testing!==null||!notifications?.available||!notifications?.entities.some(e=>e.id===r.service&&e.available)} onClick={()=>{setTesting(r.service);void run('Notification acceptée par Home Assistant.',async()=>{await request('/api/admin/notes-lists/notifications/test',{method:'POST',body:JSON.stringify({entityId:r.service})});}).finally(()=>setTesting(null));}}>Tester la notification</Button>
           <select aria-label="Profil associé" value={r.profileId??''} onChange={e=>setDraft({...settings,recipients:settings.recipients.map((v,j)=>j===i?{...v,profileId:e.target.value||null}:v)})}><option value="">Aucun profil</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
           <Button variant="outline" onClick={()=>setDraft({...settings,recipients:settings.recipients.filter((_,j)=>i!==j)})}>Retirer</Button>
         </div>)}

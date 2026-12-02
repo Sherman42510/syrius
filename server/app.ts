@@ -30,6 +30,7 @@ import { isOrbThemeSettings } from '../shared/orb-themes.js';
 import { NotesListsRepository } from './notes-lists-store.js';
 import { NotesListsTools } from './notes-lists-tools.js';
 import { registerNotesLists } from './notes-lists-api.js';
+import { createNotesNotifier } from './notes-notify.js';
 import { validCustomProviderSettings, type MemoryFallback } from '../shared/custom-provider.js';
 import {
   CustomProviderRepository,
@@ -420,17 +421,9 @@ export async function createApp(
   const alarms = new Alarms(new AlarmsRepository(db, now), timeZone, logs, now);
   const alarmTools = new AlarmTools(alarms, now);
   const notesStore = new NotesListsRepository(db);
-  const notesTools = new NotesListsTools(notesStore, async (recipient, title, message) => {
-    const ha = new HomeAssistantRepository(db).get();
-    if (!ha.enabled || !ha.url || !ha.token) return 'failed';
-    const response = await http.fetch({
-      url: ha.url + '/api/services/notify/' + recipient.service.slice('notify.'.length),
-      method: 'POST', headers: { Authorization: 'Bearer ' + ha.token, 'Content-Type': 'application/json' },
-      // Un préfixe fixe empêche un texte dicté de devenir une commande spéciale Companion.
-      body: JSON.stringify({ title, message: 'Cornelius — ' + title + '\n' + message }), timeoutMs: 4000, maxBytes: 64 * 1024,
-    });
-    return response.status >= 200 && response.status < 300 ? 'succeeded' : response.status >= 500 ? 'unknown' : 'failed';
-  }, (input, recipient, title, message) => mailer.run({ ...input, shownImageId: null }, {
+  const notesNotifier = createNotesNotifier(http, () => new HomeAssistantRepository(db).get());
+  const notesTools = new NotesListsTools(notesStore, (recipient, title, message) =>
+    notesNotifier.send(recipient.service, title, message), (input, recipient, title, message) => mailer.run({ ...input, shownImageId: null }, {
     recipient, image: false, position: null, search: null, subject: title, message,
   }), now);
   // Lecteur audio du miroir : la page doit être là pour jouer (contrôleur créé plus bas).
@@ -1110,7 +1103,7 @@ export async function createApp(
       controller.restart('Réglage des alarmes modifié.');
     },
   });
-  registerNotesLists(app, notesStore, profiles, requireAdmin, () => controller.restart('Réglage Notes et listes modifié.'));
+  registerNotesLists(app, notesStore, profiles, requireAdmin, () => controller.restart('Réglage Notes et listes modifié.'), notesNotifier);
   // Recherche quotidienne des mises à jour (Cornelius et dépôts), sans rien appliquer.
   let updateTimer: NodeJS.Timeout | null = null;
   if (config.autoUpdateCheck) {

@@ -30,3 +30,9 @@ export interface NotesView {
   lists: NotesList[];
   notes: NotesNote[];
 }
+
+export interface NotesNotifyDiscovery {
+  version: string | null;
+  available: boolean;
+  entities: { id: string; name: string; available: boolean }[];
+}
