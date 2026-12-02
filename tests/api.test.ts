@@ -39,6 +39,14 @@ async function fixture(t: TestContext, overrides: Partial<AppConfig> = {}) {
       ),
   });
   await services.app.ready();
+
+  // Compatibilite des requetes simulees injectWS avec ws >= 8.23.1.
+  services.app.server.prependListener('upgrade', (request) => {
+    if ((request.headers['sec-websocket-version'] as unknown) === 13) {
+      request.headers['sec-websocket-version'] = '13';
+    }
+  });
+
   const sockets: WebSocket[] = [];
   t.after(async () => {
     for (const socket of sockets) socket.terminate();
