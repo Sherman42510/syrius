@@ -102,3 +102,33 @@ export interface HomeAssistantCommand {
   /** Blanc demandé, en kelvins ; absent ou null : inchangé. */
   colorTempKelvin?: number | null;
 }
+
+
+export type HomeAssistantCoverAction =
+  | 'open_cover'
+  | 'close_cover'
+  | 'stop_cover'
+  | 'set_cover_position';
+
+export interface HomeAssistantCoverCommand {
+  entityId: string;
+  action: HomeAssistantCoverAction;
+  position: number | null;
+}
+
+export function coverActions(
+  entity: HomeAssistantEntity,
+): HomeAssistantCoverAction[] {
+  const features = entity.attributes?.supported_features;
+  if (entity.domain !== 'cover' || typeof features !== 'number')
+    return [];
+
+  const actions: HomeAssistantCoverAction[] = [];
+
+  if (features & 1) actions.push('open_cover');
+  if (features & 8) actions.push('stop_cover');
+  if (features & 2) actions.push('close_cover');
+  if (features & 4) actions.push('set_cover_position');
+
+  return actions;
+}

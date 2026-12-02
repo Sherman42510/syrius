@@ -46,7 +46,7 @@ import type {
   HttpActionView,
 } from './components/admin/types';
 
-import type { HomeAssistantCommand, HomeAssistantView } from '../shared/home-assistant';
+import type { HomeAssistantCommand, HomeAssistantCoverCommand, HomeAssistantView } from '../shared/home-assistant';
 import type { AgentAdminView, AgentConnectionInput, AgentTaskView } from '../shared/agents';
 import type { ToolResult } from '../shared/addons';
 import type { MailRecipient, MailSettings, MailView } from '../shared/mail';
@@ -214,7 +214,7 @@ export const api = {
       {},
       slow,
     ),
-  controlHomeAssistant: (input: HomeAssistantCommand) =>
+  controlHomeAssistant: (input: HomeAssistantCommand | HomeAssistantCoverCommand) =>
     post<ToolResult>('/api/admin/home-assistant/control', input, slow),
   disconnectHomeAssistant: (revision: number) =>
     request<HomeAssistantView>('/api/admin/home-assistant', {

@@ -76,7 +76,11 @@ export function liveConfiguration(
   const homeSensors = extraTools.some((tool) => tool.name === 'home_assistant__read');
   const homeControl = extraTools.some((tool) => tool.name === 'home_assistant__control');
   const homeClimate = extraTools.some((tool) => tool.name === 'home_assistant__climate');
-  const homeDevices = homeSensors || homeControl || homeClimate;
+  const homeCover = extraTools.some(
+    (tool) => tool.name === 'home_assistant__cover'
+  );
+  const homeDevices =
+    homeSensors || homeControl || homeClimate || homeCover;
   const config: MediaSessionConfig = {
     model: 'gpt-live-1',
     store: false,
@@ -158,6 +162,9 @@ Les identifiants exacts des sources et des commandes autorisées sont dans la de
           // Sans appareil autorisé (ou réservé aux personnes reconnues), Luna n’en entend pas parler.
           (homeControl
             ? ' Pour les appareils Home Assistant autorisés, utilise home_assistant__control ; accepted signifie seulement commande acceptée, et seul confirmed autorise à confirmer l’état observé.'
+            : '') +
+          (homeCover
+            ? ' Pour commander un volet, utilise home_assistant__cover avec son identifiant exact. open_cover ouvre, close_cover ferme, stop_cover arrete. set_cover_position regle son ouverture de 0 a 100 pour cent. Pour ouvrir, fermer ou arreter, position doit etre null. Ne jamais utiliser turn_on ou turn_off sur un volet. Ne confirme pas une position finale sans verification.'
             : '') +
           (homeClimate
             ? ' Pour régler la consigne d’un thermostat, appelle home_assistant__climate avec la température en °C ; pour « monte de deux degrés », lis d’abord la consigne avec home_assistant__read. Redis la consigne renvoyée, qui peut être arrondie au pas du thermostat.'

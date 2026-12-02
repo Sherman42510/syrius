@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { compile } from '../shared/validation.js';
-import { HomeAssistant, commandSchema, homeAssistantError } from './home-assistant.js';
+import { HomeAssistant, commandSchema, coverSchema, homeAssistantError } from './home-assistant.js';
 import {
   HOME_ASSISTANT_ENTITY_PATTERN,
   type HomeAssistantCommand,
@@ -56,6 +56,7 @@ const remove = compile<{ revision: number }>({
   properties: { revision },
 });
 const command = compile<HomeAssistantCommand>(commandSchema);
+const coverCommand = compile(coverSchema);
 
 export function registerHomeAssistant(
   app: FastifyInstance,
@@ -111,7 +112,7 @@ export function registerHomeAssistant(
     guarded(reply, () => home.assistSelection()),
   );
   app.post('/api/admin/home-assistant/control', admin, async (request, reply) => {
-    if (!command(request.body)) return reply.code(400).send({ error: 'Commande invalide.' });
+    if (!command(request.body) && !coverCommand(request.body)) return reply.code(400).send({ error: 'Commande invalide.' });
     return home.runManual(request.body, AbortSignal.timeout(12_000));
   });
   app.delete('/api/admin/home-assistant', admin, async (request, reply) => {

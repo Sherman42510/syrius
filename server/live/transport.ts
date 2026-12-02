@@ -550,11 +550,21 @@ export class LiveTransport implements SessionTransport {
       !!this.integrations.player &&
       (this.integrations.player.playingAnything() ||
         addonTools.some((tool) => this.integrations.addons?.isPlayTool?.(tool.name)));
+    const haTools =
+      this.integrations.homeAssistant?.tools(profileId !== null) ?? [];
+
+    this.logs?.write('info', 'openai', 'Diagnostic outils Home Assistant', {
+      recognized: profileId !== null,
+      integrationPresent: !!this.integrations.homeAssistant,
+      tools: haTools.map((tool) => tool.name),
+      count: haTools.length,
+    });
+
     return [
       ...addonTools,
       ...(player ? [playerControlTool] : []),
       ...(this.integrations.actions?.tools(profileId) ?? []),
-      ...(this.integrations.homeAssistant?.tools(profileId !== null) ?? []),
+      ...haTools,
       ...(this.integrations.agents?.tools(profileId) ?? []),
       ...(this.integrations.imageGeneration?.tools() ?? []),
       ...(this.integrations.mail?.tools(profileId) ?? []),
@@ -1819,6 +1829,13 @@ export class LiveTransport implements SessionTransport {
     let result: ToolResult;
     // Une personne reconnue (ou choisie dans l’administration) doit être active à l’appel.
     const recognized = this.controller.activeProfile() !== null;
+
+    this.logs?.write('info', 'openai', 'Appel vocal Home Assistant', {
+      interactionId: active.scope.interactionId,
+      name,
+      recognized,
+    });
+
     try {
       result = await this.integrations.homeAssistant!.run(
         args,
@@ -1829,6 +1846,13 @@ export class LiveTransport implements SessionTransport {
     } catch {
       result = toolFailure('Home Assistant indisponible.');
     }
+
+    this.logs?.write('info', 'openai', 'Resultat vocal Home Assistant', {
+      interactionId: active.scope.interactionId,
+      name,
+      status: result.status,
+    });
+
     this.sendItem(active, callId, result);
     this.finishTool(active, delegation);
   }

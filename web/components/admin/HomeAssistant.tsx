@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleAlert, House, RefreshCw } from 'lucide-react';
 import {
   controlActions,
+  coverActions,
+  type HomeAssistantCoverAction,
   isControllable,
   type HomeAssistantEntity,
   type HomeAssistantView,
@@ -18,7 +20,11 @@ import { ConfirmAction, ModulePanel, SaveBar, SearchInput } from './shared';
 import type { RunAction } from './types';
 
 const kindLabel = (entity: HomeAssistantEntity) =>
-  !isControllable(entity)
+  entity.domain === 'cover'
+    ? coverActions(entity).includes('set_cover_position')
+      ? 'Volet proportionnel'
+      : 'Volet standard'
+    : !isControllable(entity)
     ? 'Lecture seule'
     : entity.domain === 'scene'
       ? 'Scène'
@@ -50,6 +56,12 @@ const stateLabel = (state: string, domain?: string) =>
     ({
       // Un script « on » est en cours d’exécution, un mode est activé.
       script: { on: 'En cours', off: 'Arrêté' },
+      cover: {
+        open: 'Ouvert',
+        closed: 'Fermé',
+        opening: 'En ouverture',
+        closing: 'En fermeture',
+      },
       input_boolean: { on: 'Activé', off: 'Désactivé' },
     }) as Record<string, Record<string, string>>
   )[domain ?? '']?.[state] ??
@@ -86,6 +98,7 @@ function sensorLabel(entity: HomeAssistantEntity): string {
 const kinds = [
   { value: 'all', label: 'Tout' },
   { value: 'devices', label: 'Lumières et prises' },
+  { value: 'covers', label: 'Volets' },
   { value: 'sensors', label: 'Capteurs' },
 ] as const;
 
@@ -196,7 +209,11 @@ export function HomeAssistantSettings({
         (!selectedOnly ||
           selected.includes(entity.id) ||
           !!view.newEntities?.includes(entity.id)) &&
-        (kind === 'all' || (kind === 'devices') === isControllable(entity)) &&
+        (kind === 'all' ||
+          (kind === 'covers' && entity.domain === 'cover') ||
+          (kind === 'devices' && isControllable(entity)) ||
+          (kind === 'sensors' && entity.domain !== 'cover' &&
+            !isControllable(entity))) &&
         (entity.name + ' ' + entity.id + ' ' + (entity.aliases ?? []).join(' '))
           .toLocaleLowerCase('fr')
           .includes(search.toLocaleLowerCase('fr')),
@@ -512,6 +529,8 @@ export function HomeAssistantSettings({
                 <span className="text-sm text-muted-foreground">
                   {entity.domain === 'scene'
                     ? ''
+                    : entity.domain === 'cover'
+                      ? stateLabel(entity.state, entity.domain)
                     : isControllable(entity)
                       ? stateLabel(entity.state, entity.domain)
                       : sensorLabel(entity)}
@@ -519,6 +538,13 @@ export function HomeAssistantSettings({
                     ? ' · ' + entity.brightnessPct + ' %'
                     : ''}
                 </span>
+                {entity.domain === 'cover' && (
+                  <CoverControls
+                    entity={entity}
+                    run={run}
+                    refreshView={refreshView}
+                  />
+                )}
                 {controlActions(entity).map((action) => (
                   <Button
                     key={action}
@@ -615,5 +641,123 @@ export function HomeAssistantSettings({
         </>
       )}
     </ModulePanel>
+  );
+}
+
+
+function CoverControls({
+  entity,
+  run,
+  refreshView,
+}: {
+  entity: HomeAssistantEntity;
+  run: RunAction;
+  refreshView: () => Promise<unknown>;
+}) {
+  const actions = coverActions(entity);
+  const current = entity.attributes?.current_position;
+  const actual =
+    typeof current === 'number' && current >= 0 && current <= 100
+      ? current
+      : null;
+
+  const [draft, setDraft] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const position = draft ?? actual ?? 50;
+  const unavailable = ['unknown', 'unavailable'].includes(entity.state);
+
+  const labels: Record<HomeAssistantCoverAction, string> = {
+    open_cover: 'Ouvrir',
+    stop_cover: 'Stop',
+    close_cover: 'Fermer',
+    set_cover_position: 'Appliquer',
+  };
+
+  const send = (
+    action: HomeAssistantCoverAction,
+    target: number | null = null,
+  ) => {
+    setBusy(true);
+    void run(
+      labels[action] + ' « ' + entity.name + ' » : commande envoyée.',
+      async () => {
+        const result = await api.controlHomeAssistant({
+          entityId: entity.id,
+          action,
+          position: target,
+        });
+
+        if (result.status !== 'succeeded')
+          throw new Error(result.summary);
+
+        await refreshView();
+        setDraft(null);
+      },
+      {
+        key: 'home-assistant-cover-' + entity.id,
+        payload: { action, position: target },
+      },
+    ).finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      {actual !== null && (
+        <span className="text-xs text-muted-foreground">
+          Position actuelle : {actual} %
+        </span>
+      )}
+
+      <div className="flex flex-wrap gap-1">
+        {actions
+          .filter((action) => action !== 'set_cover_position')
+          .map((action) => (
+            <Button
+              key={action}
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || unavailable}
+              onClick={() => send(action)}
+            >
+              {labels[action]}
+            </Button>
+          ))}
+      </div>
+
+      {actions.includes('set_cover_position') && (
+        <div className="space-y-2">
+          <div className="flex justify-between text-xs">
+            <span>Position souhaitée</span>
+            <span>{position} %</span>
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={position}
+            disabled={busy || unavailable}
+            aria-label={'Position de ' + entity.name}
+            className="w-full"
+            onChange={(event) =>
+              setDraft(Number(event.target.value))
+            }
+          />
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || unavailable || draft === null}
+            onClick={() => send('set_cover_position', position)}
+          >
+            Appliquer {position} %
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

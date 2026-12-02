@@ -251,6 +251,40 @@ export function useMirror(role: Role) {
     setAttempt((value) => value + 1);
   }, []);
 
+  // Multi-mirrors: reclaim the mirror on foreground return.
+  useEffect(() => {
+    if (role !== 'kiosk' || !interrupted) return;
+
+    const resumeMirror = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!document.hasFocus()) return;
+      if (expired.current) return;
+
+      if (closedReason.current !==
+          'Miroir ouvert dans un autre onglet') return;
+
+      void checkAuthentication().then((status) => {
+        if (status !== 'valid' || !alive.current) return;
+        if (document.visibilityState !== 'visible') return;
+        if (!document.hasFocus()) return;
+        if (closedReason.current !==
+            'Miroir ouvert dans un autre onglet') return;
+
+        reconnect();
+      });
+    };
+
+    window.addEventListener('focus', resumeMirror);
+    window.addEventListener('pageshow', resumeMirror);
+    document.addEventListener('visibilitychange', resumeMirror);
+
+    return () => {
+      window.removeEventListener('focus', resumeMirror);
+      window.removeEventListener('pageshow', resumeMirror);
+      document.removeEventListener('visibilitychange', resumeMirror);
+    };
+  }, [role, interrupted, reconnect, checkAuthentication]);
+
   return {
     event,
     state: event?.state ?? null,
