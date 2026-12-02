@@ -1,3 +1,6 @@
+import { AgendaRepository, AgendaTools, AgendaReminders, createAgendaClient } from './agenda.js';
+import { registerAgenda } from './agenda-api.js';
+import { HomeAssistantSocket } from './home-assistant-socket.js';
 import { createMemoryIntentExtractor } from './memory-extractor.js';
 import { createMistralMemoryIntentExtractor } from './voice/memory-extractor.js';
 import {
@@ -428,6 +431,26 @@ export async function createApp(
     notesNotifier.send(recipient.service, title, message), (input, recipient, title, message) => mailer.run({ ...input, shownImageId: null }, {
     recipient, image: false, position: null, search: null, subject: title, message,
   }), now, notesTodo);
+  const agendaStore = new AgendaRepository(db);
+  const agendaConfig = () => new HomeAssistantRepository(db).get();
+  const agendaClient = createAgendaClient(http, agendaConfig, async (type, fields) => {
+    const ha = agendaConfig();
+    if (!ha.enabled || !ha.url || !ha.token) throw new Error('Home Assistant indisponible.');
+    const socket = new HomeAssistantSocket(ha.url, ha.token, () => {}, () => {});
+    try { return await socket.request(type, fields); } finally { socket.dispose(); }
+  }, timeZone);
+  const agendaTools = new AgendaTools(agendaStore, agendaClient, timeZone, now, id => {
+    const ha = agendaConfig();
+    return ha.enabled && (!ha.knownPeopleOnly || id !== null) && (id === null || !!profiles.get(id));
+  });
+  const agendaReminders = new AgendaReminders(agendaStore, agendaClient, () => notesStore.settings().recipients,
+    (entity, title, message) => notesNotifier.send(entity, title, message), timeZone, now, id => !!profiles.get(id));
+  // Même contrat outils/carte que Notes & Listes, stockage et réglages indépendants.
+  const dailyTools = {
+    tools: (id: string | null = null) => [...notesTools.tools(id), ...agendaTools.tools(id)],
+    handles: (name: string) => notesTools.handles(name) || agendaTools.handles(name),
+    run: (...args: Parameters<NotesListsTools['run']>) => agendaTools.handles(args[1]) ? agendaTools.run(...args) : notesTools.run(...args),
+  };
   // Lecteur audio du miroir : la page doit être là pour jouer (contrôleur créé plus bas).
   const player = new Player({
     logs,
@@ -568,7 +591,7 @@ export async function createApp(
       imageGeneration,
       mail: mailer,
       alarms: alarmTools,
-      notesLists: notesTools,
+      notesLists: dailyTools,
       player,
       personality: (id) => personality.get(id),
       delegationModel,
@@ -1106,6 +1129,7 @@ export async function createApp(
     },
   });
   registerNotesLists(app, notesStore, profiles, requireAdmin, () => controller.restart('Réglage Notes et listes modifié.'), notesNotifier, notesTodo);
+  registerAgenda(app, agendaStore, agendaClient, profiles, requireAdmin, () => controller.restart('Réglage Agenda modifié.'), () => notesStore.settings().recipients);
   // Recherche quotidienne des mises à jour (Cornelius et dépôts), sans rien appliquer.
   let updateTimer: NodeJS.Timeout | null = null;
   if (config.autoUpdateCheck) {
@@ -1578,7 +1602,7 @@ export async function createApp(
       ...imageGeneration.tools(),
       ...mailer.tools(profileId),
       ...alarmTools.tools(profileId),
-      ...notesTools.tools(profileId),
+      ...dailyTools.tools(profileId),
       ...vision.tools(),
       ...memory.tools(),
     ];
@@ -2956,10 +2980,12 @@ export async function createApp(
         }, 1000);
   heartbeatTimer?.unref();
   controllerTimer?.unref();
+  if (options.timers !== false) agendaReminders.start();
   let serverShuttingDown = false;
 
   app.addHook('onClose', async () => {
     serverShuttingDown = true;
+    await agendaReminders.dispose();
     if (updateTimer) clearTimeout(updateTimer);
     await googlePhotos.dispose();
     logs.write('info', 'local', 'Arrêt du serveur');

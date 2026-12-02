@@ -28,6 +28,7 @@ import { ImageGenerationSettings } from './ImageGenerationSettings';
 import { MailSettings } from './MailSettings';
 import { AlarmSettings } from './AlarmSettings';
 import { NotesLists } from './NotesLists';
+import { Agenda } from './Agenda';
 import { WebSearchSettings } from './WebSearchSettings';
 import { CardSettings } from './CardSettings';
 import { Label } from '../ui/label';
@@ -105,6 +106,7 @@ const dailyOrder = ['clock', 'weather', 'transit', 'ragator'];
 
 // Modules intégrés : ils ne dépendent pas d’une personne et se retrouvent par mots-clés.
 const builtIns = [
+  { id: 'agenda', group: 'daily', name: 'Agenda & Planning', keywords: 'agenda planning calendrier rendez-vous', householdOnly: false },
   { id: 'notes-lists', group: 'daily', name: 'Notes & Listes', keywords: 'notes courses listes achats téléphone', householdOnly: false },
   {
     id: 'alarms',
@@ -311,6 +313,8 @@ export function Addons({
         return <VisionSettings key={entry.id} {...props} status={status} run={run} />;
       if (entry.id === 'mail')
         return <MailSettings key={entry.id} {...props} profiles={profiles} run={run} />;
+      if (entry.id === 'agenda')
+        return <Agenda key={entry.id} {...props} profiles={profiles} run={run} />;
       if (entry.id === 'notes-lists')
         return <NotesLists key={entry.id} {...props} profiles={profiles} run={run} />;
       if (entry.id === 'alarms')

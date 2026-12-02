@@ -29,7 +29,7 @@ export class NotesListsTools {
     if (profileId) descriptors.push({name:send,description:'Envoyer une note ou liste enregistrée (pas un texte inventé) sur téléphone. Demander le titre et le destinataire si ambigus. Pour push, recipient est un alias configuré, moi ou tous (uniquement sur demande explicite pour tous). Pour email, utiliser un destinataire E-mail configuré, moi ou son nom exact. Ne jamais inventer une adresse. Destinataires push : '+this.store.settings().recipients.map(r=>r.name).join(', ')+'. Ne pas répéter un envoi incertain.',parameters:{type:'object',additionalProperties:false,required:['kind','owner','name','recipient','channel'],properties:{kind:{type:'string',enum:['list','note']},owner:{type:'string',enum:['foyer','moi']},name:{type:'string',maxLength:80},recipient:{type:'string',maxLength:80},channel:{type:'string',enum:['push','email']}}}});
     return descriptors;
   }
-  handles(name:string) { return name===manage || name===send; }
+  handles(name:string): boolean { return name===manage || name===send; }
   async run(input:NotesRunInput,name:string,raw:unknown) {
     if (!this.store.settings().enabled) return fail('Notes et listes sont désactivées.','forbidden');
     const args=record(raw);
