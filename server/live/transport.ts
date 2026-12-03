@@ -534,6 +534,7 @@ export class LiveTransport implements SessionTransport {
       {
         webSearch: this.controller.isWebSearchEnabled(),
         voice: this.controller.getSpeechVoice(),
+        assistantName: this.controller.getAssistantName(),
         voiceOnly,
         delegationModel:
           this.integrations.delegationModel?.() ?? this.controller.getDelegationModel(),

@@ -300,7 +300,16 @@ export class SessionController {
   private screensaver: ScreensaverSettings = { ...DEFAULT_SCREENSAVER };
   private screensaverImages = { count: 0, revision: '' };
   private speechVoice: LiveVoice = DEFAULT_LIVE_VOICE;
-  private addonVoiceProfile: { voice?: LiveVoice; wakeName?: string; hiddenOnMirror?: boolean } = {};
+  private addonVoiceProfile: {
+    voice?: LiveVoice;
+    wakeName?: string;
+    assistantName?: string;
+    hiddenOnMirror?: boolean;
+  } = {};
+
+  getAssistantName(): string | undefined {
+    return this.addonVoiceProfile.assistantName;
+  }
 
   setAddonVoiceProfile(profile: typeof this.addonVoiceProfile): void {
     this.addonVoiceProfile = profile;
@@ -563,6 +572,7 @@ export class SessionController {
         ready: this.wakeWordReady,
         detail: this.wakeWordDetail,
         name: this.addonVoiceProfile.wakeName,
+        assistantName: this.getAssistantName(),
         hiddenOnMirror: this.addonVoiceProfile.hiddenOnMirror,
       },
       browserConnected: this.browserHealthy(),

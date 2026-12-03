@@ -368,11 +368,13 @@ export function Mirror({ connection }: { connection: MirrorConnection }) {
   const mainCard = cards[0];
   const secondaryCards = cards.slice(1);
   const cursorIdle = useCursorIdle();
+  const hideName = state?.wakeWord.hiddenOnMirror === true;
+  const assistantName = state?.wakeWord.assistantName;
 
   return (
     <main
       className="mirror-page"
-      aria-label="Miroir Cornelius"
+      aria-label={hideName ? "Miroir" : `Miroir ${assistantName ?? "Cornelius"}`}
       // Taille de l’orbe choisie dans l’administration (100 % : taille d’origine).
       style={{ '--orb-user-scale': (state?.orbScale ?? 100) / 100 } as CSSProperties}
       data-screensaver={screensaverScene}
@@ -380,10 +382,12 @@ export function Mirror({ connection }: { connection: MirrorConnection }) {
     >
       <div className="mirror-top">
         <header className="mirror-header">
-          <h1 className="sr-only">Cornelius</h1>
-          <span className="mirror-wordmark" aria-hidden="true">
-            cornelius<span> /</span>
-          </span>
+          <h1 className="sr-only">{hideName ? 'Miroir' : (assistantName ?? 'Cornelius')}</h1>
+          {!hideName && (
+            <span className="mirror-wordmark" aria-hidden="true">
+              {assistantName ?? 'cornelius'}<span> /</span>
+            </span>
+          )}
           {/* Adresse en texte : le miroir n’a ni souris ni clavier pour suivre un lien. */}
           <p className="mirror-line" role="status">
             {line?.text}

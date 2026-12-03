@@ -643,6 +643,7 @@ export async function createApp(
   controller.setAddonVoiceProfile({
     voice: isLiveVoice(moduleVoice) ? moduleVoice : undefined,
     wakeName: wakeModel ? word : undefined,
+    assistantName: word && word.length <= 64 ? word : undefined,
     hiddenOnMirror: voiceProfile?.hideWakeName === true,
   });
   controller.setSetup({
@@ -1658,6 +1659,7 @@ export async function createApp(
     const features = {
       webSearch: controller.isWebSearchEnabled(),
       voice: controller.getSpeechVoice(),
+      assistantName: controller.getAssistantName(),
       delegationModel: delegationModel(),
     };
     const base = liveConfiguration(tools, undefined, delegationMode, features);

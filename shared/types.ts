@@ -161,6 +161,7 @@ export interface MirrorState {
     detail: string | null;
     name?: string;
     hiddenOnMirror?: boolean;
+    assistantName?: string;
   };
   browserConnected: boolean;
   browserAudioReady?: boolean;
