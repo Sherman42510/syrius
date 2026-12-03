@@ -962,8 +962,8 @@ export async function createApp(
       if (!Buffer.isBuffer(request.body) || request.body.length === 0)
         return reply.code(400).send({ error: 'Choisissez un fichier ONNX non vide.' });
       const digest = createHash('sha256').update(request.body).digest('hex');
-      const directory = resolve(dirname(config.databasePath), 'models', 'wake-uploads');
-      const path = join(directory, `${digest}.onnx`);
+      const directory = resolve(dirname(config.databasePath), 'models');
+      const path = join(directory, `wake-${digest}.onnx`);
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const stagedPath = join(directory, `.${randomBytes(16).toString('hex')}.tmp`);
       try {
