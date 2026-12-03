@@ -460,6 +460,8 @@ export interface AddonDefinition<
   display?: AddonDisplay;
   /** Jetons requis, facultatif et compatible v1 : l'administration signale ceux qui manquent. */
   secrets?: AddonSecretRequirement[];
+  /** Autorise une source active du foyer à fournir ses réglages vocaux au démarrage. */
+  voiceProfile?: true;
   configVersion: number;
   configSchema: Record<string, unknown>;
   configDefaults: TConfig;

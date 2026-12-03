@@ -42,6 +42,7 @@ class Worker:
         self.vision = None
         self.vad = Vad(ROOT / "models" / "silero.onnx")
         self.wake = WakeDetector()
+        self.wake_model_override = None
         # Flux de veille par emplacement : (identifiant du flux, état openWakeWord propre).
         self.wake_streams = {}
         self.server_camera_index = camera
@@ -442,6 +443,15 @@ class Worker:
         elif event["type"] == "audio":
             self.interaction = event["interactionId"]
             self.vad.reset()
+        elif event["type"] == "wake_config":
+            requested = event.get("model")
+            if requested is None or isinstance(requested, str):
+                if requested != self.wake_model_override:
+                    streams, self.wake_streams = list(self.wake_streams.values()), {}
+                    await self.release_wake_streams(streams)
+                    self.wake = await asyncio.to_thread(WakeDetector, requested)
+                    self.wake_model_override = requested
+                await socket.send(json.dumps({**self.wake.status(), "configured": True}))
         elif (event["type"] == "wake_start" and isinstance(event.get("streamId"), str)
               and isinstance(event.get("slot"), int) and 0 <= event["slot"] < 256):
             slot = event["slot"]

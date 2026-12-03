@@ -644,3 +644,7 @@ Indique ce qui est testé et ce qui reste à essayer avec le vrai fournisseur et
 - [Tests et recette](../developpement/tests-et-recette.md)
 - [Configuration](../reference/configuration.md)
 - Code : [shared/addons.ts](../../shared/addons.ts), [server/addons/](../../server/addons/), [gabarit](https://github.com/lfpoulain/cornelius-modules/tree/main/_template)
+
+## Profil vocal du foyer
+
+Un module peut déclarer `voiceProfile: true`. Le cœur lit les réglages au démarrage si une seule source active du foyer porte cette capacité. Les champs reconnus sont `speechVoice` (voix GPT-Live), `wakeName` et `wakeModel` (nom et chemin local du modèle ONNX, à renseigner ensemble), et `hideWakeName` (booléen pour le miroir). Une voix vide utilise le réglage habituel. Le chemin relatif du modèle part de la racine de Cornelius. Désactiver ou désinstaller le module puis redémarrer restaure les réglages habituels.

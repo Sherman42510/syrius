@@ -443,7 +443,9 @@ export function Mirror({ connection }: { connection: MirrorConnection }) {
           : phase === 'ready'
             ? (voiceLabel ?? mirrorPhaseLabels.ready)
             : waitingForWakeWord
-              ? 'En attente du mot d’appel « Cornelius ».'
+              ? state?.wakeWord.hiddenOnMirror
+                ? 'En attente du mot d’appel.'
+                : `En attente du mot d’appel « ${state?.wakeWord.name ?? 'Cornelius'} ».`
               : mirrorPhaseLabels[phase]}
       </p>
 

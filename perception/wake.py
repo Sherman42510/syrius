@@ -17,8 +17,8 @@ class WakeDetector:
     # Réserve vide tant que prepare() n’a rien chargé (et pour un détecteur bâti sans __init__).
     idle = ()
 
-    def __init__(self):
-        configured = os.getenv("CORNELIUS_WAKE_MODEL", "models/cornelius.onnx")
+    def __init__(self, model_path=None):
+        configured = model_path or os.getenv("CORNELIUS_WAKE_MODEL", "models/cornelius.onnx")
         self.path = Path(configured)
         if not self.path.is_absolute():
             self.path = ROOT / self.path
