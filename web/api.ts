@@ -130,6 +130,13 @@ const post = <T>(path: string, body: unknown, options: RequestOptions = {}) =>
 const slow = { timeoutMs: SLOW_REQUEST_TIMEOUT_MS };
 
 export const api = {
+  uploadWakeModel: (file: File) =>
+    request<{ path: string }>('/api/admin/wake-model', {
+      ...slow,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/vnd.cornelius.wake-model' },
+      body: file,
+    }),
   voiceUsage: () => request<VoiceUsageView>('/api/admin/voice-usage'),
   setVoicePrice: (perMinute: number | null, currency: '$' | '€') =>
     request<VoiceUsageView>('/api/admin/voice-usage/price', {

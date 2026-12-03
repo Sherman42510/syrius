@@ -28,6 +28,7 @@ export type RunAction = (
 export interface AddonConfigField {
   type?: string | string[];
   pattern?: string;
+  contentMediaType?: string;
   minimum?: number;
   maximum?: number;
   maxLength?: number;

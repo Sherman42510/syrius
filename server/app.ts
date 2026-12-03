@@ -66,7 +66,8 @@ import { PersonalMemory, type MemoryExtractor } from './memory.js';
 import { createMemoryExtractor } from './memory-extractor.js';
 import { registerMemory } from './memory-api.js';
 import { PersonalDataEraser } from './backups.js';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
@@ -944,6 +945,36 @@ export async function createApp(
     if (id) return extendAdminSession(id, request, reply);
     await reply.code(401).send({ error: 'Connexion administrateur requise.' });
   };
+
+  const maxWakeModelBytes = 10 * 1024 * 1024;
+  const wakeModelMediaType = 'application/vnd.cornelius.wake-model';
+  app.addContentTypeParser(
+    wakeModelMediaType,
+    { parseAs: 'buffer', bodyLimit: maxWakeModelBytes },
+    (_request, body, done) => done(null, body),
+  );
+  app.post(
+    '/api/admin/wake-model',
+    { onRequest: requireAdmin, bodyLimit: maxWakeModelBytes },
+    async (request, reply) => {
+      if (!voiceAddonIds.size || config.databasePath === ':memory:')
+        return reply.code(404).send({ error: 'Le téléversement du modèle est indisponible.' });
+      if (!Buffer.isBuffer(request.body) || request.body.length === 0)
+        return reply.code(400).send({ error: 'Choisissez un fichier ONNX non vide.' });
+      const digest = createHash('sha256').update(request.body).digest('hex');
+      const directory = resolve(dirname(config.databasePath), 'models', 'wake-uploads');
+      const path = join(directory, `${digest}.onnx`);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const stagedPath = join(directory, `.${randomBytes(16).toString('hex')}.tmp`);
+      try {
+        await writeFile(stagedPath, request.body, { flag: 'wx', mode: 0o600, flush: true });
+        await rename(stagedPath, path);
+      } finally {
+        await unlink(stagedPath).catch(() => undefined);
+      }
+      return { path };
+    },
+  );
 
   /**
    * La requête vient de la boucle locale. Une requête sans socket ne vient pas du réseau :

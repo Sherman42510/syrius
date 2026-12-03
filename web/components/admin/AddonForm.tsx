@@ -726,6 +726,27 @@ function ConfigField({
 }) {
   const type = baseType(field);
   const nullable = isNullable(field);
+  const wakeModel = field.contentMediaType === 'application/vnd.cornelius.wake-model';
+  const [uploading, setUploading] = useState(false);
+  const [uploadMessage, setUploadMessage] = useState<string | null>(null);
+
+  async function upload(file: File) {
+    if (!/\.onnx$/i.test(file.name) || file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setUploadMessage('Choisissez un fichier .onnx non vide de 10 Mo maximum.');
+      return;
+    }
+    setUploading(true);
+    setUploadMessage('Téléversement en cours…');
+    try {
+      const result = await api.uploadWakeModel(file);
+      onChange(result.path);
+      setUploadMessage(`${file.name} a été envoyé. Enregistrez la source puis redémarrez Cornelius.`);
+    } catch (error) {
+      setUploadMessage(errorMessage(error));
+    } finally {
+      setUploading(false);
+    }
+  }
   const range =
     field.minimum !== undefined && field.maximum !== undefined
       ? `De ${field.minimum.toLocaleString('fr-FR')} à ${field.maximum.toLocaleString('fr-FR')}.`
@@ -782,6 +803,22 @@ function ConfigField({
       help={help}
       error={error}
     >
+      {wakeModel && (
+        <div className="space-y-2 pb-2">
+          <Input
+            type="file"
+            accept=".onnx"
+            aria-label="Choisir le modèle ONNX sur cet ordinateur"
+            disabled={uploading}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void upload(file);
+            }}
+          />
+          {uploadMessage && <p role="status" className="text-sm">{uploadMessage}</p>}
+        </div>
+      )}
       {timeZone ? (
         <NativeSelect
           id={id}
