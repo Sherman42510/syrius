@@ -300,6 +300,11 @@ export class SessionController {
   private screensaver: ScreensaverSettings = { ...DEFAULT_SCREENSAVER };
   private screensaverImages = { count: 0, revision: '' };
   private speechVoice: LiveVoice = DEFAULT_LIVE_VOICE;
+  private addonVoiceProfile: { voice?: LiveVoice; wakeName?: string; hiddenOnMirror?: boolean } = {};
+
+  setAddonVoiceProfile(profile: typeof this.addonVoiceProfile): void {
+    this.addonVoiceProfile = profile;
+  }
   private cardSettings: CardSettings = { ...DEFAULT_CARD_SETTINGS };
   private admissionSound: AdmissionSound = { ...DEFAULT_ADMISSION_SOUND };
   private webSearch = true;
@@ -540,7 +545,7 @@ export class SessionController {
         imageCount: this.screensaverImages.count,
         revision: this.screensaverImages.revision,
       },
-      speechVoice: this.speechVoice,
+      speechVoice: this.getSpeechVoice(),
       voiceProvider: this.voiceProvider,
       cardSettings: { ...this.cardSettings },
       admissionSound: { ...this.admissionSound },
@@ -557,6 +562,8 @@ export class SessionController {
         enabled: this.wakeWordEnabled,
         ready: this.wakeWordReady,
         detail: this.wakeWordDetail,
+        name: this.addonVoiceProfile.wakeName,
+        hiddenOnMirror: this.addonVoiceProfile.hiddenOnMirror,
       },
       browserConnected: this.browserHealthy(),
       browserAudioReady: this.browserHealthy() && this.browserAudioReady,
@@ -1132,7 +1139,7 @@ export class SessionController {
     this.publish();
   }
   getSpeechVoice(): LiveVoice {
-    return this.speechVoice;
+    return this.addonVoiceProfile.voice ?? this.speechVoice;
   }
   getDelegationModel(): string {
     return this.delegationModel;

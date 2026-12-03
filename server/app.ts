@@ -628,6 +628,22 @@ export async function createApp(
     logs.write('info', 'mesure', name, details);
     recordVoiceUsage(name, details);
   });
+  const voiceAddonIds = new Set(addons.filter((addon) => addon.voiceProfile).map((addon) => addon.id));
+  const voiceProfiles = addonInstances.listInstances().filter(
+    (source) => source.enabled && source.profileId === null && voiceAddonIds.has(source.addonId),
+  );
+  if (voiceProfiles.length > 1)
+    logs.write('warn', 'addon', 'Plusieurs profils vocaux actifs : gardez une seule source du foyer.');
+  const voiceProfile = voiceProfiles.length === 1 ? voiceProfiles[0].config : undefined;
+  const word = typeof voiceProfile?.wakeName === 'string' ? voiceProfile.wakeName.trim() : '';
+  const model = typeof voiceProfile?.wakeModel === 'string' ? voiceProfile.wakeModel.trim() : '';
+  const wakeModel = word && word.length <= 64 && /\.onnx$/i.test(model) ? model : null;
+  const moduleVoice = voiceProfile?.speechVoice;
+  controller.setAddonVoiceProfile({
+    voice: isLiveVoice(moduleVoice) ? moduleVoice : undefined,
+    wakeName: wakeModel ? word : undefined,
+    hiddenOnMirror: voiceProfile?.hideWakeName === true,
+  });
   controller.setSetup({
     openaiKey: !!initialKey,
     mistralKey: !!secretStore.get('MISTRAL_API_KEY'),
@@ -741,6 +757,7 @@ export async function createApp(
     now,
     // Raspberry Pi : les visages sont cherchés sur une image réduite, reconnus sur l’image entière.
     config.machine?.small ? SMALL_MACHINE_DETECTION_WIDTH : null,
+    wakeModel,
   );
   // Miroir et satellites entendent parfois le même « Cornelius » : le meilleur score l’emporte.
   const wakeArbiter = new WakeArbiter(() => perception.wakeStreamCount());

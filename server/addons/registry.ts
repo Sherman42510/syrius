@@ -226,6 +226,8 @@ export function validateAddonDefinition(addon: unknown, core = coreVersion): str
     if (compareVersions(core, candidate.minCoreVersion) < 0)
       return `nécessite Cornelius ${candidate.minCoreVersion} ou plus récent (installé : ${core}).`;
   }
+  if (candidate.voiceProfile !== undefined && candidate.voiceProfile !== true)
+    return 'capacité de profil vocal invalide.';
   if (typeof candidate.sourceLabel !== 'string') return 'libellé de source absent.';
   if (!Number.isInteger(candidate.configVersion) || candidate.configVersion! < 1)
     return 'version de configuration absente.';

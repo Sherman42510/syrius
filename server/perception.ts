@@ -115,6 +115,7 @@ export class PerceptionBridge {
     private now = Date.now,
     /** Largeur de l’image où chercher les visages (petite machine) ; null : image entière. */
     private detectionWidth: number | null = null,
+    private wakeModel: string | null = null,
   ) {
     this.browserCamera = new BrowserCameraRelay(
       () =>
@@ -236,6 +237,8 @@ export class PerceptionBridge {
     this.refreshProfiles();
     this.vision?.attach((value) => this.send(value));
     this.vision?.onWorkerConnected();
+    let awaitingWakeConfig = this.wakeModel !== null;
+    this.send({ type: 'wake_config', model: this.wakeModel });
     // Les flux de veille survivent à une perception relancée : elle les reprend tels quels.
     for (const [streamId, { slot }] of this.wakeStreams)
       this.send({ type: 'wake_start', streamId, slot });
@@ -296,6 +299,8 @@ export class PerceptionBridge {
           typeof event.ready === 'boolean' &&
           (event.detail === null || typeof event.detail === 'string')
         ) {
+          if (awaitingWakeConfig && event.configured !== true) return;
+          awaitingWakeConfig = false;
           this.wakeReady = event.ready;
           this.controller.setWakeWordAvailability(event.ready, event.detail);
         } else if (

@@ -155,7 +155,13 @@ export interface MirrorState {
   voiceRecognition?: boolean;
   /** Ouverture lue en deux questions : ce qui l’ouvre, et qui peut l’ouvrir. */
   opening?: Opening;
-  wakeWord: { enabled: boolean; ready: boolean; detail: string | null };
+  wakeWord: {
+    enabled: boolean;
+    ready: boolean;
+    detail: string | null;
+    name?: string;
+    hiddenOnMirror?: boolean;
+  };
   browserConnected: boolean;
   browserAudioReady?: boolean;
   session: SessionState;
