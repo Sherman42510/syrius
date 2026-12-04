@@ -39,6 +39,9 @@ COPY notes-notify.patch /tmp/notes-notify.patch
 COPY notes-todo.patch /tmp/notes-todo.patch
 COPY agenda-v26.patch /tmp/agenda-v26.patch
 COPY agenda-v27.patch /tmp/agenda-v27.patch
+COPY profil-vocal-042.patch /tmp/profil-vocal-042.patch
+COPY profil-vocal-042-typescript.patch /tmp/profil-vocal-042-typescript.patch
+COPY notes-listes-multi.patch /tmp/notes-listes-multi.patch
 
 # Sources à un commit précis, vérifié ; git ne reste pas dans l'image. Les modules externes
 # ne sont pas chargés depuis l'image : Cornelius les installe dans /data/modules, et cette
@@ -86,6 +89,12 @@ RUN . /etc/cornelius-source.env \
   && git -C /app apply /tmp/agenda-v26.patch \
   && git -C /app apply --check /tmp/agenda-v27.patch \
   && git -C /app apply /tmp/agenda-v27.patch \
+  && git -C /app apply --check /tmp/profil-vocal-042.patch \
+  && git -C /app apply /tmp/profil-vocal-042.patch \
+  && git -C /app apply --check /tmp/profil-vocal-042-typescript.patch \
+  && git -C /app apply /tmp/profil-vocal-042-typescript.patch \
+  && git -C /app apply --check /tmp/notes-listes-multi.patch \
+  && git -C /app apply /tmp/notes-listes-multi.patch \
   && apt-get purge -y git \
   && apt-get autoremove -y \
   && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,242 @@
+diff --git a/docs/modules/reference.md b/docs/modules/reference.md
+--- a/docs/modules/reference.md
++++ b/docs/modules/reference.md
+@@ -644,3 +644,7 @@ Indique ce qui est testé et ce qui reste à essayer avec le vrai fournisseur et
+ - [Tests et recette](../developpement/tests-et-recette.md)
+ - [Configuration](../reference/configuration.md)
+ - Code : [shared/addons.ts](../../shared/addons.ts), [server/addons/](../../server/addons/), [gabarit](https://github.com/lfpoulain/cornelius-modules/tree/main/_template)
++
++## Profil vocal du foyer
++
++Un module peut déclarer `voiceProfile: true`. Le cœur lit les réglages au démarrage si une seule source active du foyer porte cette capacité. Les champs reconnus sont `speechVoice` (voix GPT-Live), `wakeName` et `wakeModel` (nom et chemin local du modèle ONNX, à renseigner ensemble), et `hideWakeName` (booléen pour le miroir). Une voix vide utilise le réglage habituel. Le chemin relatif du modèle part de la racine de Cornelius. Désactiver ou désinstaller le module puis redémarrer restaure les réglages habituels.
+diff --git a/package-lock.json b/package-lock.json
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "cornelius",
+-  "version": "0.4.1",
++  "version": "0.4.2",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "cornelius",
+-      "version": "0.4.1",
++      "version": "0.4.2",
+       "license": "PolyForm-Noncommercial-1.0.0",
+       "dependencies": {
+         "@fastify/cookie": "11.1.2",
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "cornelius",
+-  "version": "0.4.1",
++  "version": "0.4.2",
+   "license": "PolyForm-Noncommercial-1.0.0",
+   "private": true,
+   "type": "module",
+diff --git a/perception/wake.py b/perception/wake.py
+--- a/perception/wake.py
++++ b/perception/wake.py
+@@ -17,8 +17,8 @@ class WakeDetector:
+     # Réserve vide tant que prepare() n’a rien chargé (et pour un détecteur bâti sans __init__).
+     idle = ()
+ 
+-    def __init__(self):
+-        configured = os.getenv("CORNELIUS_WAKE_MODEL", "models/cornelius.onnx")
++    def __init__(self, model_path=None):
++        configured = model_path or os.getenv("CORNELIUS_WAKE_MODEL", "models/cornelius.onnx")
+         self.path = Path(configured)
+         if not self.path.is_absolute():
+             self.path = ROOT / self.path
+diff --git a/perception/worker.py b/perception/worker.py
+--- a/perception/worker.py
++++ b/perception/worker.py
+@@ -42,6 +42,7 @@ def __init__(self, camera):
+         self.vision = None
+         self.vad = Vad(ROOT / "models" / "silero.onnx")
+         self.wake = WakeDetector()
++        self.wake_model_override = None
+         # Flux de veille par emplacement : (identifiant du flux, état openWakeWord propre).
+         self.wake_streams = {}
+         self.server_camera_index = camera
+@@ -442,6 +443,15 @@ async def command(self, socket, event):
+         elif event["type"] == "audio":
+             self.interaction = event["interactionId"]
+             self.vad.reset()
++        elif event["type"] == "wake_config":
++            requested = event.get("model")
++            if requested is None or isinstance(requested, str):
++                if requested != self.wake_model_override:
++                    streams, self.wake_streams = list(self.wake_streams.values()), {}
++                    await self.release_wake_streams(streams)
++                    self.wake = await asyncio.to_thread(WakeDetector, requested)
++                    self.wake_model_override = requested
++                await socket.send(json.dumps({**self.wake.status(), "configured": True}))
+         elif (event["type"] == "wake_start" and isinstance(event.get("streamId"), str)
+               and isinstance(event.get("slot"), int) and 0 <= event["slot"] < 256):
+             slot = event["slot"]
+diff --git a/server/addons/registry.ts b/server/addons/registry.ts
+--- a/server/addons/registry.ts
++++ b/server/addons/registry.ts
+@@ -226,6 +226,8 @@ export function validateAddonDefinition(addon: unknown, core = coreVersion): str
+     if (compareVersions(core, candidate.minCoreVersion) < 0)
+       return `nécessite Cornelius ${candidate.minCoreVersion} ou plus récent (installé : ${core}).`;
+   }
++  if (candidate.voiceProfile !== undefined && candidate.voiceProfile !== true)
++    return 'capacité de profil vocal invalide.';
+   if (typeof candidate.sourceLabel !== 'string') return 'libellé de source absent.';
+   if (!Number.isInteger(candidate.configVersion) || candidate.configVersion! < 1)
+     return 'version de configuration absente.';
+diff --git a/server/app.ts b/server/app.ts
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -628,6 +628,22 @@ export async function createApp(
+     logs.write('info', 'mesure', name, details);
+     recordVoiceUsage(name, details);
+   });
++  const voiceAddonIds = new Set(addons.filter((addon) => addon.voiceProfile).map((addon) => addon.id));
++  const voiceProfiles = addonInstances.listInstances().filter(
++    (source) => source.enabled && source.profileId === null && voiceAddonIds.has(source.addonId),
++  );
++  if (voiceProfiles.length > 1)
++    logs.write('warn', 'addon', 'Plusieurs profils vocaux actifs : gardez une seule source du foyer.');
++  const voiceProfile = voiceProfiles.length === 1 ? voiceProfiles[0].config : undefined;
++  const word = typeof voiceProfile?.wakeName === 'string' ? voiceProfile.wakeName.trim() : '';
++  const model = typeof voiceProfile?.wakeModel === 'string' ? voiceProfile.wakeModel.trim() : '';
++  const wakeModel = word && word.length <= 64 && /\.onnx$/i.test(model) ? model : null;
++  const moduleVoice = voiceProfile?.speechVoice;
++  controller.setAddonVoiceProfile({
++    voice: isLiveVoice(moduleVoice) ? moduleVoice : undefined,
++    wakeName: wakeModel ? word : undefined,
++    hiddenOnMirror: voiceProfile?.hideWakeName === true,
++  });
+   controller.setSetup({
+     openaiKey: !!initialKey,
+     mistralKey: !!secretStore.get('MISTRAL_API_KEY'),
+@@ -741,6 +757,7 @@ export async function createApp(
+     now,
+     // Raspberry Pi : les visages sont cherchés sur une image réduite, reconnus sur l’image entière.
+     config.machine?.small ? SMALL_MACHINE_DETECTION_WIDTH : null,
++    wakeModel,
+   );
+   // Miroir et satellites entendent parfois le même « Cornelius » : le meilleur score l’emporte.
+   const wakeArbiter = new WakeArbiter(() => perception.wakeStreamCount());
+diff --git a/server/controller.ts b/server/controller.ts
+--- a/server/controller.ts
++++ b/server/controller.ts
+@@ -300,6 +300,11 @@ export class SessionController {
+   private screensaver: ScreensaverSettings = { ...DEFAULT_SCREENSAVER };
+   private screensaverImages = { count: 0, revision: '' };
+   private speechVoice: LiveVoice = DEFAULT_LIVE_VOICE;
++  private addonVoiceProfile: { voice?: LiveVoice; wakeName?: string; hiddenOnMirror?: boolean } = {};
++
++  setAddonVoiceProfile(profile: typeof this.addonVoiceProfile): void {
++    this.addonVoiceProfile = profile;
++  }
+   private cardSettings: CardSettings = { ...DEFAULT_CARD_SETTINGS };
+   private admissionSound: AdmissionSound = { ...DEFAULT_ADMISSION_SOUND };
+   private webSearch = true;
+@@ -540,7 +545,7 @@ export class SessionController {
+         imageCount: this.screensaverImages.count,
+         revision: this.screensaverImages.revision,
+       },
+-      speechVoice: this.speechVoice,
++      speechVoice: this.getSpeechVoice(),
+       voiceProvider: this.voiceProvider,
+       cardSettings: { ...this.cardSettings },
+       admissionSound: { ...this.admissionSound },
+@@ -557,6 +562,8 @@ export class SessionController {
+         enabled: this.wakeWordEnabled,
+         ready: this.wakeWordReady,
+         detail: this.wakeWordDetail,
++        name: this.addonVoiceProfile.wakeName,
++        hiddenOnMirror: this.addonVoiceProfile.hiddenOnMirror,
+       },
+       browserConnected: this.browserHealthy(),
+       browserAudioReady: this.browserHealthy() && this.browserAudioReady,
+@@ -1132,7 +1139,7 @@ export class SessionController {
+     this.publish();
+   }
+   getSpeechVoice(): LiveVoice {
+-    return this.speechVoice;
++    return this.addonVoiceProfile.voice ?? this.speechVoice;
+   }
+   getDelegationModel(): string {
+     return this.delegationModel;
+diff --git a/server/perception.ts b/server/perception.ts
+--- a/server/perception.ts
++++ b/server/perception.ts
+@@ -115,6 +115,7 @@ export class PerceptionBridge {
+     private now = Date.now,
+     /** Largeur de l’image où chercher les visages (petite machine) ; null : image entière. */
+     private detectionWidth: number | null = null,
++    private wakeModel: string | null = null,
+   ) {
+     this.browserCamera = new BrowserCameraRelay(
+       () =>
+@@ -236,6 +237,8 @@ export class PerceptionBridge {
+     this.refreshProfiles();
+     this.vision?.attach((value) => this.send(value));
+     this.vision?.onWorkerConnected();
++    let awaitingWakeConfig = this.wakeModel !== null;
++    this.send({ type: 'wake_config', model: this.wakeModel });
+     // Les flux de veille survivent à une perception relancée : elle les reprend tels quels.
+     for (const [streamId, { slot }] of this.wakeStreams)
+       this.send({ type: 'wake_start', streamId, slot });
+@@ -296,6 +299,8 @@ export class PerceptionBridge {
+           typeof event.ready === 'boolean' &&
+           (event.detail === null || typeof event.detail === 'string')
+         ) {
++          if (awaitingWakeConfig && event.configured !== true) return;
++          awaitingWakeConfig = false;
+           this.wakeReady = event.ready;
+           this.controller.setWakeWordAvailability(event.ready, event.detail);
+         } else if (
+diff --git a/shared/addons.ts b/shared/addons.ts
+--- a/shared/addons.ts
++++ b/shared/addons.ts
+@@ -460,6 +460,8 @@ export interface AddonDefinition<
+   display?: AddonDisplay;
+   /** Jetons requis, facultatif et compatible v1 : l'administration signale ceux qui manquent. */
+   secrets?: AddonSecretRequirement[];
++  /** Autorise une source active du foyer à fournir ses réglages vocaux au démarrage. */
++  voiceProfile?: true;
+   configVersion: number;
+   configSchema: Record<string, unknown>;
+   configDefaults: TConfig;
+diff --git a/shared/types.ts b/shared/types.ts
+--- a/shared/types.ts
++++ b/shared/types.ts
+@@ -155,7 +155,13 @@ export interface MirrorState {
+   voiceRecognition?: boolean;
+   /** Ouverture lue en deux questions : ce qui l’ouvre, et qui peut l’ouvrir. */
+   opening?: Opening;
+-  wakeWord: { enabled: boolean; ready: boolean; detail: string | null };
++  wakeWord: {
++    enabled: boolean;
++    ready: boolean;
++    detail: string | null;
++    name?: string;
++    hiddenOnMirror?: boolean;
++  };
+   browserConnected: boolean;
+   browserAudioReady?: boolean;
+   session: SessionState;
+diff --git a/web/components/Mirror.tsx b/web/components/Mirror.tsx
+--- a/web/components/Mirror.tsx
++++ b/web/components/Mirror.tsx
+@@ -453,7 +453,9 @@ export function Mirror({ connection }: { connection: MirrorConnection }) {
+           : phase === 'ready'
+             ? (voiceLabel ?? mirrorPhaseLabels.ready)
+             : waitingForWakeWord
+-              ? 'En attente du mot d’appel « Cornelius ».'
++              ? state?.wakeWord.hiddenOnMirror
++                ? 'En attente du mot d’appel.'
++                : `En attente du mot d’appel « ${state?.wakeWord.name ?? 'Cornelius'} ».`
+               : mirrorPhaseLabels[phase]}
+       </p>
+ 

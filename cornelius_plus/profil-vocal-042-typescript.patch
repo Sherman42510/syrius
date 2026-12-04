@@ -1,0 +1,12 @@
+diff --git a/server/app.ts b/server/app.ts
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -634,7 +634,7 @@ export async function createApp(
+   );
+   if (voiceProfiles.length > 1)
+     logs.write('warn', 'addon', 'Plusieurs profils vocaux actifs : gardez une seule source du foyer.');
+-  const voiceProfile = voiceProfiles.length === 1 ? voiceProfiles[0].config : undefined;
++  const voiceProfile = voiceProfiles.length === 1 ? voiceProfiles[0]?.config : undefined;
+   const word = typeof voiceProfile?.wakeName === 'string' ? voiceProfile.wakeName.trim() : '';
+   const model = typeof voiceProfile?.wakeModel === 'string' ? voiceProfile.wakeModel.trim() : '';
+   const wakeModel = word && word.length <= 64 && /\.onnx$/i.test(model) ? model : null;
