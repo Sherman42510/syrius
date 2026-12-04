@@ -1,5 +1,5 @@
 name: Cornelius Plus
-version: "0.4.3"
+version: "4.2.0-1"
 slug: cornelius_plus
 description: Le miroir intelligent de la famille, servi par votre box.
 url: https://github.com/lfpoulain/cornelius-ha
@@ -35,3 +35,4 @@ schema:
   http_port: int(1024,65535)
   camera_index: int(0,)?
   allowed_hosts: str?
+
